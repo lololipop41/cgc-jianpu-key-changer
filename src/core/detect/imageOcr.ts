@@ -160,6 +160,25 @@ function cleanOcrWord(raw: string): string {
     .replace(/^([A-G](?:#|b)?)[a4]d[dq]d([29])(?=$|\/)/, '$1add$2');
 }
 
+/**
+ * Extra conservative repairs applied ONLY inside verified horizontal chord bands
+ * (never on prose or lyric lines) to catch tight bold font confusions like:
+ * - "cn" / "Cn" -> "C11" ("11" merged into "n")
+ * - "Cc" -> "C" (bold uppercase "C" echoed with lowercase "c")
+ */
+function repairChordBandOcrText(raw: string): string {
+  const cleaned = cleanOcrWord(raw);
+  const elevenMatch = /^([A-Ga-g][#b]?)n$/.exec(cleaned);
+  if (elevenMatch) {
+    return `${elevenMatch[1][0].toUpperCase()}${elevenMatch[1].slice(1)}11`;
+  }
+  const echoMatch = /^([A-G])\1$/i.exec(cleaned);
+  if (echoMatch && cleaned[0] === cleaned[0].toUpperCase()) {
+    return echoMatch[1].toUpperCase();
+  }
+  return cleaned;
+}
+
 interface OcrSymbol {
   text: string;
   confidence?: number;
@@ -595,7 +614,7 @@ export class TesseractOcrDetector implements PageDetector {
           // Prefer cleaned word-level symbol trimming (handles Segno-adjacent blobs too)
           let matchedText: string | null = null;
           let matchedConf = 0;
-          const combinedRaw = cleanOcrWord((blobRes.data.text ?? '').replace(/\s+/g, ''));
+          const combinedRaw = repairChordBandOcrText((blobRes.data.text ?? '').replace(/\s+/g, ''));
 
           if (combinedRaw && isChordSymbol(combinedRaw)) {
             matchedText = combinedRaw;
@@ -614,12 +633,36 @@ export class TesseractOcrDetector implements PageDetector {
           } else {
             for (const w of blobWords) {
               const span = wordToCleanSpan(w, scale);
-              if (span && isChordSymbol(span.text)) {
-                matchedText = span.text;
+              const candidate = span ? repairChordBandOcrText(span.text) : '';
+              if (span && isChordSymbol(candidate)) {
+                matchedText = candidate;
                 matchedConf = span.confidence;
                 break;
               }
             }
+          }
+
+          // Narrow single-letter fallback (catches isolated bold "C", "G", "F", "A")
+          if (!matchedText && blob.x1 - blob.x0 <= band.avgH * 1.15) {
+            await worker.setParameters({
+              tessedit_pageseg_mode: PSM.SINGLE_CHAR,
+              tessedit_char_whitelist: 'ABCDEFG',
+              preserve_interword_spaces: '0',
+              user_defined_dpi: '300',
+            });
+            const chRes = await worker.recognize(blobCanvas, {}, { blocks: true });
+            const ch = (chRes.data.text ?? '').replace(/[^A-G]/g, '').trim();
+            if (ch.length === 1 && isChordSymbol(ch)) {
+              matchedText = ch;
+              matchedConf = Math.max(0, Math.min(1, (chRes.data.confidence ?? 0) / 100));
+            }
+            // Restore SINGLE_LINE for the next blob in this chord band
+            await worker.setParameters({
+              tessedit_pageseg_mode: PSM.SINGLE_LINE,
+              tessedit_char_whitelist: '',
+              preserve_interword_spaces: '1',
+              user_defined_dpi: '300',
+            });
           }
 
           if (!matchedText || matchedConf < minConfidence) continue;
