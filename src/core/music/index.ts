@@ -1,0 +1,20 @@
+export {
+  MAJOR_KEY_OPTIONS,
+  detectPrimaryKey,
+  formatKeyDisplay,
+  isChordSymbol,
+  isKeyLabel,
+  normalizeMusicalText,
+  noteToPitchClass,
+  parseChordSymbol,
+  parseKeyLabel,
+  pitchClassToNoteName,
+  prefersFlatsForKey,
+  resolveUseFlats,
+  semitonesBetweenKeys,
+  transposeChordSymbol,
+  transposeKeyLabel,
+  transposePitchClass,
+  transposeToken,
+} from './transposer';
+export type { KeyOption, ParsedChord, ParsedKeyLabel } from './transposer';
