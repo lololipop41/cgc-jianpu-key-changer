@@ -32,6 +32,8 @@ export interface Token {
   customFontSize?: boolean;
   /** When true, always erase and redraw even if text did not change on transposition */
   forcePatch?: boolean;
+  /** Optional fixed output text after transposition; unaffected by key changes until cleared */
+  overrideText?: string;
   /** Exact text baseline Y coordinate in canvas pixels (available for PDF text tokens) */
   baselineY?: number;
 }

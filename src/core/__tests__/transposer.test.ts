@@ -7,6 +7,7 @@ import {
   semitonesBetweenKeys,
   transposeChordSymbol,
   transposeKeyLabel,
+  transposeToken,
 } from '../music';
 import type { Token } from '../types';
 
@@ -111,5 +112,37 @@ describe('chord symbol recognition & transposition', () => {
     expect(transposeChordSymbol('G/B', toEb)).toBe('Bb/D');
     expect(transposeChordSymbol('F', toEb)).toBe('Ab');
     expect(transposeChordSymbol('E♭maj7', { semitones: 2, targetKey: 'F', accidentalStyle: 'auto' })).toBe('Fmaj7');
+  });
+
+  it('spells slash-chord bass notes relative to the chord root instead of producing D/Gb', () => {
+    const downTwoToF = { semitones: -2, targetKey: 'F', accidentalStyle: 'auto' as const };
+    expect(transposeChordSymbol('E/G#', downTwoToF)).toBe('D/F#');
+    expect(transposeChordSymbol('B/D#', downTwoToF)).toBe('A/C#');
+    expect(transposeChordSymbol('F#/A#', downTwoToF)).toBe('E/G#');
+
+    const toG = { semitones: -4, targetKey: 'G', accidentalStyle: 'auto' as const };
+    expect(transposeChordSymbol('Bm/D', toG)).toBe('Gm/Bb');
+
+    // Explicit sharp/flat override still forces the user's chosen accidental
+    expect(transposeChordSymbol('E/G#', { semitones: -2, targetKey: 'F', accidentalStyle: 'flat' })).toBe('D/Gb');
+  });
+
+  it('keeps overrideText locked regardless of transposition changes', () => {
+    const locked = { text: 'E/G#', kind: 'chord' as const, overrideText: 'D/Custom' };
+    expect(transposeToken(locked, { semitones: 0, targetKey: 'C', accidentalStyle: 'auto' })).toEqual({
+      text: 'D/Custom',
+      changed: true,
+    });
+    expect(transposeToken(locked, { semitones: 5, targetKey: 'F', accidentalStyle: 'flat' })).toEqual({
+      text: 'D/Custom',
+      changed: true,
+    });
+
+    // Editing the source text without overrideText continues transposing normally
+    const unlocked = { text: 'D/F#', kind: 'chord' as const };
+    expect(transposeToken(unlocked, { semitones: 2, targetKey: 'A', accidentalStyle: 'auto' })).toEqual({
+      text: 'E/G#',
+      changed: true,
+    });
   });
 });

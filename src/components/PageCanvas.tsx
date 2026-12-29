@@ -1,4 +1,4 @@
-import { Check, Eye, EyeOff, Minus, Plus, Trash2 } from 'lucide-react';
+import { Check, Eye, EyeOff, Lock, Minus, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isChordSymbol, isKeyLabel, transposeToken } from '../core/music';
 import {
@@ -56,6 +56,7 @@ export function PageCanvas({
 
   const selectedToken = page.tokens.find((t) => t.id === selectedTokenId) ?? null;
   const [inlineText, setInlineText] = useState('');
+  const [overrideInput, setOverrideInput] = useState('');
   const [fontSizeInput, setFontSizeInput] = useState('');
 
   const fontMetrics = useMemo(() => computeUniformFontMetrics(page.tokens), [page.tokens]);
@@ -63,9 +64,36 @@ export function PageCanvas({
     ? Math.round(resolveTokenFontSize(selectedToken, fontMetrics))
     : 24;
 
+  const isTransposed = transposition.semitones !== 0 || transposition.accidentalStyle !== 'auto';
+  const autoTransposed = selectedToken
+    ? transposeToken(
+        { text: inlineText || selectedToken.text, kind: selectedToken.kind },
+        transposition
+      )
+    : null;
+  const showOverrideField = Boolean(
+    selectedToken && (isTransposed || selectedToken.overrideText !== undefined)
+  );
+
   useEffect(() => {
     setInlineText(selectedToken?.text ?? '');
   }, [selectedToken?.id, selectedToken?.text]);
+
+  useEffect(() => {
+    if (!selectedToken) {
+      setOverrideInput('');
+      return;
+    }
+    if (selectedToken.overrideText !== undefined) {
+      setOverrideInput(selectedToken.overrideText);
+    } else {
+      const nextAuto = transposeToken(
+        { text: selectedToken.text, kind: selectedToken.kind },
+        transposition
+      );
+      setOverrideInput(nextAuto.text);
+    }
+  }, [selectedToken?.id, selectedToken?.text, selectedToken?.kind, selectedToken?.overrideText, transposition]);
 
   useEffect(() => {
     if (selectedToken) {
@@ -310,6 +338,30 @@ export function PageCanvas({
     }
   };
 
+  const commitOverrideText = (nextText: string) => {
+    if (!selectedToken) return;
+    const trimmed = nextText.trim();
+    if (!trimmed) {
+      // Clearing the override resumes auto-transposing from the source text
+      const { overrideText: _removed, ...rest } = selectedToken;
+      void _removed;
+      onUpdateToken(rest);
+      return;
+    }
+    onUpdateToken({
+      ...selectedToken,
+      overrideText: trimmed,
+      forcePatch: true,
+    });
+  };
+
+  const clearOverrideText = () => {
+    if (!selectedToken || selectedToken.overrideText === undefined) return;
+    const { overrideText: _removed, ...rest } = selectedToken;
+    void _removed;
+    onUpdateToken(rest);
+  };
+
   const applyFontSize = (nextSize: number) => {
     if (!selectedToken || !Number.isFinite(nextSize)) return;
     const clamped = Math.max(8, Math.min(240, Math.round(nextSize)));
@@ -347,11 +399,7 @@ export function PageCanvas({
     : undefined;
 
   const toolbarNearTop = selectedToken ? selectedToken.bbox.y / page.height < 0.14 : false;
-  const toolbarNearRight = selectedToken ? selectedToken.bbox.x / page.width > 0.52 : false;
-
-  const preview = selectedToken
-    ? transposeToken({ text: inlineText || selectedToken.text, kind: selectedToken.kind }, transposition)
-    : null;
+  const toolbarNearRight = selectedToken ? selectedToken.bbox.x / page.width > 0.45 : false;
 
   return (
     <div
@@ -437,15 +485,69 @@ export function PageCanvas({
                   onSelectToken(null);
                 }
               }}
-              aria-label="Edit text"
-              placeholder="Free text / C / （G原调）"
-              className="w-28 rounded-md border border-slate-300 px-2 py-1 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-36"
+              aria-label="Original text (transposes with key)"
+              title="Original text — still updates when you change the key"
+              placeholder="Source / C / （G原调）"
+              className="w-24 rounded-md border border-slate-300 px-2 py-1 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-28"
             />
 
-            {preview && selectedToken.enabled && preview.changed && (
-              <span className="hidden rounded bg-slate-100 px-1.5 py-1 font-mono text-[11px] font-medium text-slate-600 sm:inline">
-                → {preview.text}
-              </span>
+            {showOverrideField && (
+              <div className="inline-flex shrink-0 items-center gap-1">
+                <span className="text-xs text-slate-400">→</span>
+                <div className="relative inline-flex items-center">
+                  <input
+                    type="text"
+                    value={overrideInput}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setOverrideInput(next);
+                      if (next.trim().length > 0) {
+                        commitOverrideText(next);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (overrideInput.trim().length === 0) {
+                        clearOverrideText();
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        commitOverrideText(overrideInput);
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        onSelectToken(null);
+                      }
+                    }}
+                    aria-label="Fixed output text (locked against key changes)"
+                    title={
+                      selectedToken.overrideText !== undefined
+                        ? 'Locked output — will NOT change when switching keys (click reset to unlock)'
+                        : 'Edit the transposed output to lock it to any custom text'
+                    }
+                    placeholder={autoTransposed?.text ?? ''}
+                    className={`w-20 rounded-md border px-2 py-1 font-mono text-xs focus:outline-none focus:ring-2 sm:w-24 ${
+                      selectedToken.overrideText !== undefined
+                        ? 'border-indigo-400 bg-indigo-50 pr-6 font-semibold text-indigo-900 focus:border-indigo-500 focus:ring-indigo-500/20'
+                        : 'border-slate-300 bg-slate-50 font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white focus:ring-indigo-500/20'
+                    }`}
+                  />
+                  {selectedToken.overrideText !== undefined && (
+                    <Lock className="pointer-events-none absolute right-1.5 h-3 w-3 text-indigo-500" />
+                  )}
+                </div>
+                {selectedToken.overrideText !== undefined && (
+                  <button
+                    type="button"
+                    onClick={clearOverrideText}
+                    title="Unlock and resume auto-transposing from original text"
+                    aria-label="Unlock output override"
+                    className="rounded-md p-1 text-indigo-600 hover:bg-indigo-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Font size control */}

@@ -1,4 +1,4 @@
-import { ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Lock } from 'lucide-react';
 import { transposeToken } from '../core/music';
 import type { Token, TranspositionOptions } from '../core/types';
 
@@ -77,10 +77,22 @@ export function TokenListPanel({
                     }`}
                   />
                   <span className="truncate text-slate-600">{token.text}</span>
-                  {token.enabled && changed && (
+                  {token.enabled && (changed || token.overrideText !== undefined) && (
                     <>
                       <ArrowRight className="h-3 w-3 shrink-0 text-slate-400" />
-                      <span className="truncate font-semibold text-slate-900">{nextText}</span>
+                      <span
+                        className={`truncate font-semibold ${
+                          token.overrideText !== undefined ? 'text-indigo-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {nextText}
+                      </span>
+                      {token.overrideText !== undefined && (
+                        <Lock
+                          className="h-2.5 w-2.5 shrink-0 text-indigo-500"
+                          aria-label="Locked override"
+                        />
+                      )}
                     </>
                   )}
                   {token.source === 'ocr' && token.confidence < 0.8 && (

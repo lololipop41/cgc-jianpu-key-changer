@@ -80,7 +80,11 @@ export function renderPatchedPage(
     if (!token.enabled) continue;
 
     const { text: newText, changed } = transposeToken(token, transposition);
-    const shouldPatch = changed || Boolean(token.forcePatch) || options.patchUnchanged;
+    const shouldPatch =
+      changed ||
+      token.overrideText !== undefined ||
+      Boolean(token.forcePatch) ||
+      options.patchUnchanged;
     if (!shouldPatch) continue;
 
     const colors = sourceCtx

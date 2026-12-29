@@ -34,6 +34,61 @@ const NOTE_TO_PC: Record<string, number> = {
 
 const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const DIATONIC_LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const;
+const DIATONIC_PCS: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+/**
+ * Spell a slash-chord bass note relative to the transposed root when it forms a
+ * standard chord tone (major 3rd, minor 3rd, or perfect 5th).
+ * Keeps e.g. `D/F#` instead of `D/Gb`, `A/C#` instead of `A/Db`, `E/G#` instead of `E/Ab`,
+ * and `Gm/Bb` instead of `Gm/A#` even when the target key prefers the opposite accidental.
+ */
+function spellSlashBassNote(
+  newRoot: string,
+  newRootPc: number,
+  quality: string,
+  bassPc: number,
+  useFlats: boolean
+): string {
+  const interval = ((bassPc - newRootPc) % 12 + 12) % 12;
+  const rootLetter = newRoot[0]?.toUpperCase();
+  const rootLetterIdx = DIATONIC_LETTERS.indexOf(rootLetter as (typeof DIATONIC_LETTERS)[number]);
+
+  if (rootLetterIdx !== -1) {
+    const isMinorOrDim = /^(?:m(?!aj)|min|dim|ø|°)/i.test(quality);
+    const isSus = /^sus/i.test(quality);
+    let letterStep: number | null = null;
+
+    if (interval === 4 && !isMinorOrDim && !isSus) {
+      // Major 3rd (e.g. D/F#, A/C#, E/G#, B/D#)
+      letterStep = 2;
+    } else if (interval === 3 && isMinorOrDim) {
+      // Minor 3rd (e.g. Gm/Bb, Cm/Eb, Fm/Ab)
+      letterStep = 2;
+    } else if (interval === 7 && !/dim|aug|b5|#5|\+/i.test(quality)) {
+      // Perfect 5th (e.g. B/F#, Eb/Bb, Db/Ab)
+      letterStep = 4;
+    }
+
+    if (letterStep !== null) {
+      const targetLetter = DIATONIC_LETTERS[(rootLetterIdx + letterStep) % 7];
+      const naturalPc = DIATONIC_PCS[targetLetter];
+      let diff = ((bassPc - naturalPc) % 12 + 12) % 12;
+      if (diff > 6) diff -= 12;
+
+      // Avoid double accidentals and awkward white-key enharmonics (B#, E#, Cb, Fb)
+      if (diff === 0) return targetLetter;
+      if (diff === 1 && targetLetter !== 'B' && targetLetter !== 'E') {
+        return `${targetLetter}#`;
+      }
+      if (diff === -1 && targetLetter !== 'C' && targetLetter !== 'F') {
+        return `${targetLetter}b`;
+      }
+    }
+  }
+
+  return pitchClassToNoteName(bassPc, useFlats);
+}
 
 /** Major keys whose standard key signature uses flats */
 const FLAT_MAJOR_PCS = new Set([1, 3, 5, 8, 10]); // Db, Eb, F, Ab, Bb
@@ -364,10 +419,9 @@ export function transposeChordSymbol(
   const useFlats = resolveUseFlats(options.accidentalStyle, options.targetKey);
   const useUnicode = options.preferUnicodeGlyphs ?? parsed.unicodeGlyphs;
 
-  const newRoot = formatAccidental(
-    pitchClassToNoteName(transposePitchClass(parsed.rootPc, options.semitones), useFlats),
-    useUnicode
-  );
+  const newRootPc = transposePitchClass(parsed.rootPc, options.semitones);
+  const newRootAscii = pitchClassToNoteName(newRootPc, useFlats);
+  const newRoot = formatAccidental(newRootAscii, useUnicode);
 
   // Convert accidentals inside quality extensions (e.g. m7b5) only if unicode requested
   const newQuality = useUnicode
@@ -376,21 +430,24 @@ export function transposeChordSymbol(
 
   let newBass = '';
   if (parsed.bassPc !== undefined) {
-    newBass =
-      '/' +
-      formatAccidental(
-        pitchClassToNoteName(transposePitchClass(parsed.bassPc, options.semitones), useFlats),
-        useUnicode
-      );
+    const newBassPc = transposePitchClass(parsed.bassPc, options.semitones);
+    const newBassAscii =
+      options.accidentalStyle === 'auto'
+        ? spellSlashBassNote(newRootAscii, newRootPc, parsed.quality, newBassPc, useFlats)
+        : pitchClassToNoteName(newBassPc, useFlats);
+    newBass = '/' + formatAccidental(newBassAscii, useUnicode);
   }
 
   return `${parsed.leading}${newRoot}${newQuality}${newBass}${parsed.trailing}`;
 }
 
 export function transposeToken(
-  token: Pick<Token, 'text' | 'kind'>,
+  token: Pick<Token, 'text' | 'kind' | 'overrideText'>,
   options: TranspositionOptions
 ): { text: string; changed: boolean } {
+  if (token.overrideText !== undefined) {
+    return { text: token.overrideText, changed: token.overrideText !== token.text };
+  }
   if (token.kind === 'text') {
     return { text: token.text, changed: false };
   }
