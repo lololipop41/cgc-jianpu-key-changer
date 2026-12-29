@@ -189,7 +189,7 @@ export function PageCanvas({
       basis.length > 0
         ? basis.reduce((sum, t) => sum + t.bbox.height, 0) / basis.length
         : Math.max(24, page.height * 0.025);
-    const w = avgH * 1.6;
+    const w = avgH * 4.2;
     return {
       x: Math.max(0, Math.min(page.width - w, centerX - w / 2)),
       y: Math.max(0, Math.min(page.height - avgH, centerY - avgH / 2)),

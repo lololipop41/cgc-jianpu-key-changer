@@ -290,6 +290,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                   ...t,
                   text: detected.text,
                   kind: detected.kind,
+                  bbox: detected.bbox ?? t.bbox,
                   forcePatch: detected.kind === 'text' ? true : t.forcePatch,
                 };
               }),

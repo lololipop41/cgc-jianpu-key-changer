@@ -904,20 +904,33 @@ export const defaultOcrDetector = new TesseractOcrDetector();
 export async function recognizeRegionText(
   sourceCanvas: HTMLCanvasElement,
   bbox: BBox
-): Promise<{ text: string; kind: 'key' | 'chord' | 'text' } | null> {
-  const padX = Math.max(12, bbox.width * 0.45);
+): Promise<{ text: string; kind: 'key' | 'chord' | 'text'; bbox?: BBox } | null> {
+  const padX = Math.max(16, bbox.width * 0.25);
   const padY = Math.max(8, bbox.height * 0.35);
   const cropUpscale = bbox.height < 64 ? 2 : 1.25;
+  const whiteMargin = 24;
+
+  const sx0 = Math.max(0, Math.floor(bbox.x - padX));
+  const sy0 = Math.max(0, Math.floor(bbox.y - padY));
+  const sx1 = Math.min(sourceCanvas.width, Math.ceil(bbox.x + bbox.width + padX));
+  const sy1 = Math.min(sourceCanvas.height, Math.ceil(bbox.y + bbox.height + padY));
 
   const regionCanvas = cropPaddedRegion(
     sourceCanvas,
-    bbox.x - padX,
-    bbox.y - padY,
-    bbox.x + bbox.width + padX,
-    bbox.y + bbox.height + padY,
-    24,
+    sx0,
+    sy0,
+    sx1,
+    sy1,
+    whiteMargin,
     cropUpscale
   );
+
+  const mapBox = (b: { x0: number; y0: number; x1: number; y1: number }): BBox => ({
+    x: Math.max(0, sx0 + (b.x0 - whiteMargin) / cropUpscale),
+    y: Math.max(0, sy0 + (b.y0 - whiteMargin) / cropUpscale),
+    width: Math.max(4, (b.x1 - b.x0) / cropUpscale),
+    height: Math.max(4, (b.y1 - b.y0) / cropUpscale),
+  });
 
   const { PSM } = await import('tesseract.js');
   const worker = await getOcrWorker('eng');
@@ -932,29 +945,45 @@ export async function recognizeRegionText(
   const rawJoined = (res.data.text ?? '').replace(/\s+/g, ' ').trim();
   if (!rawJoined) return null;
 
-  const compact = rawJoined.replace(/\s+/g, '');
-  const repaired = repairChordBandOcrText(compact);
-
-  if (isKeyLabel(rawJoined)) {
-    return { text: rawJoined, kind: 'key' };
-  }
-  if (isKeyLabel(repaired)) {
-    return { text: repaired, kind: 'key' };
-  }
-  if (isChordSymbol(repaired)) {
-    return { text: repaired, kind: 'chord' };
-  }
-
-  // Fallback to individual cleaned word if extra neighbor noise slipped in
   const words =
     res.data.blocks?.flatMap((b) =>
       b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))
     ) ?? [];
-  for (const w of words) {
-    const cleaned = repairChordBandOcrText(w.text);
-    if (isKeyLabel(cleaned)) return { text: cleaned, kind: 'key' };
-    if (isChordSymbol(cleaned)) return { text: cleaned, kind: 'chord' };
+
+  const unionWordsBox = (): BBox | undefined => {
+    if (words.length === 0) return undefined;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const w of words) {
+      if (w.bbox.x0 < x0) x0 = w.bbox.x0;
+      if (w.bbox.y0 < y0) y0 = w.bbox.y0;
+      if (w.bbox.x1 > x1) x1 = w.bbox.x1;
+      if (w.bbox.y1 > y1) y1 = w.bbox.y1;
+    }
+    return mapBox({ x0, y0, x1, y1 });
+  };
+
+  const compact = rawJoined.replace(/\s+/g, '');
+  const repaired = repairChordBandOcrText(compact);
+
+  if (isKeyLabel(rawJoined)) {
+    return { text: rawJoined, kind: 'key', bbox: unionWordsBox() };
+  }
+  if (isKeyLabel(repaired)) {
+    return { text: repaired, kind: 'key', bbox: unionWordsBox() };
+  }
+  if (isChordSymbol(repaired)) {
+    return { text: repaired, kind: 'chord', bbox: unionWordsBox() };
   }
 
-  return { text: rawJoined, kind: 'text' };
+  // Fallback to individual cleaned word if extra neighbor noise slipped in
+  for (const w of words) {
+    const cleaned = repairChordBandOcrText(w.text);
+    if (isKeyLabel(cleaned)) return { text: cleaned, kind: 'key', bbox: mapBox(w.bbox) };
+    if (isChordSymbol(cleaned)) return { text: cleaned, kind: 'chord', bbox: mapBox(w.bbox) };
+  }
+
+  return { text: rawJoined, kind: 'text', bbox: unionWordsBox() };
 }
