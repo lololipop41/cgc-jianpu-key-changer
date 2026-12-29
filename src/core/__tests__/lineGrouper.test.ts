@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   extractChineseKeyTokensFromSpans,
   extractTokensFromSpans,
+  findChineseKeyAnchors,
 } from '../detect/lineGrouper';
 import type { RawSpan } from '../types';
 
@@ -162,5 +163,32 @@ describe('lineGrouper span merging & filtering', () => {
     expect(tokens.map((t) => ({ text: t.text, kind: t.kind, fontBold: t.fontBold }))).toEqual([
       { text: '（G原调）', kind: 'key', fontBold: true },
     ]);
+  });
+
+  it('finds Chinese key anchors even when chi_sim misreads （G原调） as 《6原调)', () => {
+    const spans: RawSpan[] = [
+      {
+        text: '《6',
+        bbox: { x: 810, y: 34, width: 63, height: 64 },
+        confidence: 0.35,
+        symbols: [
+          { text: '《', bbox: { x: 810, y: 34, width: 23, height: 64 } },
+          { text: '6', bbox: { x: 840, y: 42, width: 33, height: 51 } },
+        ],
+      },
+      { text: '原', bbox: { x: 897, y: 36, width: 46, height: 65 }, confidence: 0.92 },
+      { text: '调', bbox: { x: 973, y: 35, width: 42, height: 67 }, confidence: 0.93 },
+      { text: ')', bbox: { x: 1025, y: 34, width: 23, height: 63 }, confidence: 0.9 },
+    ];
+
+    const anchors = findChineseKeyAnchors(spans);
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].bracketed).toBe(true);
+    expect(anchors[0].position).toBe('suffix');
+    expect(anchors[0].labelWord).toBe('原调');
+    expect(anchors[0].keyBBox).toEqual({ x: 840, y: 42, width: 33, height: 51 });
+    expect(anchors[0].leftLimitX).toBe(833);
+    expect(anchors[0].rightLimitX).toBe(897);
+    expect(anchors[0].fullBBox).toEqual({ x: 810, y: 34, width: 238, height: 68 });
   });
 });

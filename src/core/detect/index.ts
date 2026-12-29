@@ -3,7 +3,9 @@ export {
   createTokenId,
   extractChineseKeyTokensFromSpans,
   extractTokensFromSpans,
+  findChineseKeyAnchors,
 } from './lineGrouper';
+export type { ChineseKeyAnchor, ExtractTokensOptions } from './lineGrouper';
 export { extractPdfPageTokens } from './pdfText';
 export { TesseractOcrDetector, defaultOcrDetector, terminateOcrWorker } from './imageOcr';
 export { isImageFile, isPdfFile, loadScoreFile } from './loader';

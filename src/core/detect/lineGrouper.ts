@@ -506,6 +506,177 @@ export function extractTokensFromSpans(
   return tokens;
 }
 
+export interface ChineseKeyAnchor {
+  /** Tight bounding box covering the whole label including brackets (e.g. （G原调）) */
+  fullBBox: BBox;
+  /** Tight bounding box of the key letter glyph(s) (e.g. G or Bb) */
+  keyBBox: BBox;
+  /** Hard horizontal clamp limits so neighboring bracket/Chinese strokes don't leak into the crop */
+  leftLimitX: number;
+  rightLimitX: number;
+  /** True when the anchor sits inside any bracket (including misread 《 》 〈 〉) */
+  bracketed: boolean;
+  /** 'suffix' for （G原调） / G调, 'prefix' for （原调G） / 原调:G */
+  position: 'suffix' | 'prefix';
+  /** e.g. "原调" or "调" */
+  labelWord: string;
+  /** Average confidence of the Chinese anchor characters (0..1) */
+  confidence: number;
+}
+
+const OPEN_BRACKET_RE = /^[（(《〈\[【「『<]$/;
+const CLOSE_BRACKET_RE = /^[）)》〉\]】」』>]$/;
+
+/**
+ * Find occurrences of Chinese key label words (`原调`, `原調`, `调`, `調`) in `chi_sim` spans
+ * along with the exact bounding box of the adjacent key glyph(s), even when `chi_sim`
+ * misread the key letter (e.g. `G` -> `6`) or the brackets (e.g. `（` -> `《`).
+ */
+export function findChineseKeyAnchors(spans: RawSpan[]): ChineseKeyAnchor[] {
+  const lines = groupIntoLines(spans);
+  const anchors: ChineseKeyAnchor[] = [];
+
+  for (const line of lines) {
+    const charEntries: Array<{ ch: string; bbox: BBox; confidence: number }> = [];
+    for (const span of line) {
+      for (const b of estimateCharBoxes(span)) {
+        charEntries.push(b);
+      }
+    }
+    if (charEntries.length < 2) continue;
+
+    const lineText = charEntries.map((c) => c.ch).join('');
+    const anchorRe = /(原調|原调|調|调)/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = anchorRe.exec(lineText)) !== null) {
+      const aStart = match.index;
+      const aEnd = aStart + match[0].length;
+      const anchorSlice = charEntries.slice(aStart, aEnd);
+      const anchorHeight =
+        anchorSlice.reduce((sum, c) => sum + c.bbox.height, 0) / anchorSlice.length;
+      const anchorConf =
+        anchorSlice.reduce((sum, c) => sum + c.confidence, 0) / anchorSlice.length;
+      const anchorLeft = anchorSlice[0].bbox.x;
+      const anchorRight = anchorSlice[anchorSlice.length - 1].bbox.x + anchorSlice[anchorSlice.length - 1].bbox.width;
+
+      // Try suffix form first: [open?] [key 1..3 chars] 原调/调 [close?]
+      let kEnd = aStart;
+      while (kEnd > 0 && /\s/.test(charEntries[kEnd - 1].ch)) kEnd -= 1;
+
+      let kStart = kEnd;
+      let count = 0;
+      while (kStart > 0 && count < 3) {
+        const ch = charEntries[kStart - 1].ch;
+        if (OPEN_BRACKET_RE.test(ch) || CLOSE_BRACKET_RE.test(ch) || /[\u4e00-\u9fa5]/.test(ch)) {
+          break;
+        }
+        const prevRight = charEntries[kStart - 1].bbox.x + charEntries[kStart - 1].bbox.width;
+        const currLeft = kStart < charEntries.length ? charEntries[kStart].bbox.x : anchorLeft;
+        if (currLeft - prevRight > anchorHeight * 1.4) break;
+        kStart -= 1;
+        count += 1;
+      }
+
+      if (kStart < kEnd) {
+        const keySlice = charEntries.slice(kStart, kEnd).filter((c) => c.ch.trim().length > 0);
+        const keyRight = keySlice[keySlice.length - 1].bbox.x + keySlice[keySlice.length - 1].bbox.width;
+        const keyLeft = keySlice[0].bbox.x;
+        if (keySlice.length > 0 && anchorLeft - keyRight <= anchorHeight * 1.5) {
+          let openIdx: number | null = null;
+          let probe = kStart - 1;
+          while (probe >= 0 && /\s/.test(charEntries[probe].ch)) probe -= 1;
+          if (probe >= 0 && OPEN_BRACKET_RE.test(charEntries[probe].ch)) {
+            const bRight = charEntries[probe].bbox.x + charEntries[probe].bbox.width;
+            if (keyLeft - bRight <= anchorHeight * 1.2) {
+              openIdx = probe;
+            }
+          }
+
+          let closeIdx: number | null = null;
+          probe = aEnd;
+          while (probe < charEntries.length && /\s/.test(charEntries[probe].ch)) probe += 1;
+          if (probe < charEntries.length && CLOSE_BRACKET_RE.test(charEntries[probe].ch)) {
+            if (charEntries[probe].bbox.x - anchorRight <= anchorHeight * 1.2) {
+              closeIdx = probe;
+            }
+          }
+
+          const fullStart = openIdx ?? kStart;
+          const fullEnd = closeIdx !== null ? closeIdx + 1 : aEnd;
+          const leftLimitX =
+            openIdx !== null
+              ? charEntries[openIdx].bbox.x + charEntries[openIdx].bbox.width
+              : kStart > 0
+              ? charEntries[kStart - 1].bbox.x + charEntries[kStart - 1].bbox.width
+              : 0;
+
+          anchors.push({
+            fullBBox: mergeBBoxes(charEntries.slice(fullStart, fullEnd).map((c) => c.bbox)),
+            keyBBox: mergeBBoxes(keySlice.map((c) => c.bbox)),
+            leftLimitX,
+            rightLimitX: anchorLeft,
+            bracketed: openIdx !== null || closeIdx !== null,
+            position: 'suffix',
+            labelWord: match[0],
+            confidence: anchorConf,
+          });
+          continue;
+        }
+      }
+
+      // Fallback: prefix form [open?] 原调/调 [: =]? [key 1..3 chars] [close?]
+      let pStart = aEnd;
+      while (pStart < charEntries.length && /[\s:=：＝]/.test(charEntries[pStart].ch)) pStart += 1;
+      let pEnd = pStart;
+      let pCount = 0;
+      while (pEnd < charEntries.length && pCount < 3) {
+        const ch = charEntries[pEnd].ch;
+        if (OPEN_BRACKET_RE.test(ch) || CLOSE_BRACKET_RE.test(ch) || /[\u4e00-\u9fa5]/.test(ch)) {
+          break;
+        }
+        pEnd += 1;
+        pCount += 1;
+      }
+
+      if (pStart < pEnd) {
+        const keySlice = charEntries.slice(pStart, pEnd).filter((c) => c.ch.trim().length > 0);
+        if (keySlice.length > 0 && keySlice[0].bbox.x - anchorRight <= anchorHeight * 1.5) {
+          let openIdx: number | null = null;
+          let probe = aStart - 1;
+          while (probe >= 0 && /\s/.test(charEntries[probe].ch)) probe -= 1;
+          if (probe >= 0 && OPEN_BRACKET_RE.test(charEntries[probe].ch)) {
+            openIdx = probe;
+          }
+          let closeIdx: number | null = null;
+          probe = pEnd;
+          while (probe < charEntries.length && /\s/.test(charEntries[probe].ch)) probe += 1;
+          if (probe < charEntries.length && CLOSE_BRACKET_RE.test(charEntries[probe].ch)) {
+            closeIdx = probe;
+          }
+          const fullStart = openIdx ?? aStart;
+          const fullEnd = closeIdx !== null ? closeIdx + 1 : pEnd;
+          const rightLimitX =
+            closeIdx !== null ? charEntries[closeIdx].bbox.x : Infinity;
+
+          anchors.push({
+            fullBBox: mergeBBoxes(charEntries.slice(fullStart, fullEnd).map((c) => c.bbox)),
+            keyBBox: mergeBBoxes(keySlice.map((c) => c.bbox)),
+            leftLimitX: anchorRight,
+            rightLimitX,
+            bracketed: openIdx !== null || closeIdx !== null,
+            position: 'prefix',
+            labelWord: match[0],
+            confidence: anchorConf,
+          });
+        }
+      }
+    }
+  }
+
+  return anchors;
+}
+
 /**
  * Extract Chinese key labels such as "（G原调）", "（F调）", "F调", or "原调G"
  * from `chi_sim` OCR spans (handles both split per-character words and merged title phrases).
