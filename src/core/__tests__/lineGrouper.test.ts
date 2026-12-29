@@ -232,12 +232,14 @@ describe('lineGrouper span merging & filtering', () => {
     expect(anchors[0].keyBBox.x + anchors[0].keyBBox.width).toBe(1151);
   });
 
-  it('repairs doubled sharp artifacts like A/CH# into A/C#', () => {
+  it('repairs doubled or flanked sharp artifacts like CH#Hm7 and A/CH#', () => {
     const spans: RawSpan[] = [
-      { text: 'A/CH#', bbox: { x: 100, y: 80, width: 65, height: 26 }, confidence: 0.7 },
-      { text: 'D/FH#', bbox: { x: 240, y: 80, width: 65, height: 26 }, confidence: 0.7 },
+      { text: 'CH#Hm7', bbox: { x: 20, y: 80, width: 88, height: 26 }, confidence: 0.95 },
+      { text: 'A/CH#', bbox: { x: 140, y: 80, width: 65, height: 26 }, confidence: 0.7 },
+      { text: 'D/FH#', bbox: { x: 260, y: 80, width: 65, height: 26 }, confidence: 0.7 },
+      { text: 'A/CH#H', bbox: { x: 380, y: 80, width: 72, height: 26 }, confidence: 0.7 },
     ];
     const tokens = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.35 });
-    expect(tokens.map((t) => t.text)).toEqual(['A/C#', 'D/F#']);
+    expect(tokens.map((t) => t.text)).toEqual(['C#m7', 'A/C#', 'D/F#', 'A/C#']);
   });
 });

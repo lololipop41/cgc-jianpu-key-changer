@@ -446,15 +446,17 @@ export function extractTokensFromSpans(
       if (!clean) continue;
 
       // Also repair merged OCR slash-chord misreads like ["A/C", "H"] -> "A/CH" -> "A/C#"
-      // and doubled sharp artifacts like "A/CH#" -> "A/C#"
+      // and flanked/doubled sharp artifacts like "CH#Hm7" -> "C#m7" or "A/CH#" -> "A/C#"
       if (source === 'ocr') {
         clean = clean
-          .replace(/^([A-G](?:#|b)?\/[A-G])(?:H#|#H|[Hh4+¥*†‡])(?=$|[)\]])/, '$1#')
-          .replace(/^([A-G])(?:H#|#H|H)(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
-          .replace(/^(A)(C)(?:H#|#H|[Hh#])$/, '$1/$2#')
-          .replace(/^(D)(F)(?:H#|#H|[Hh#])$/, '$1/$2#')
-          .replace(/^(E)(G)(?:H#|#H|[Hh#])$/, '$1/$2#')
-          .replace(/^(B)(D)(?:H#|#H|[Hh#])$/, '$1/$2#');
+          .replace(/^([A-G])[H#]*#[H#]*/, '$1#')
+          .replace(/^([A-G](?:#|b)?\/[A-G])[H#]*#[H#]*/, '$1#')
+          .replace(/^([A-G](?:#|b)?\/[A-G])[Hh4+¥*†‡](?=$|[)\]])/, '$1#')
+          .replace(/^([A-G])H(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
+          .replace(/^(A)(C)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+          .replace(/^(D)(F)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+          .replace(/^(E)(G)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+          .replace(/^(B)(D)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#');
       }
 
       if (isKeyLabel(clean)) {

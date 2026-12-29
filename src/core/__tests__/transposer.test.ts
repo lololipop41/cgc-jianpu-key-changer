@@ -14,6 +14,11 @@ import type { Token } from '../types';
 describe('key label parsing & transposition', () => {
   it('parses standard, spaced, minor, unicode, and full-width Jianpu key labels', () => {
     expect(parseKeyLabel('1=C')).toMatchObject({ prefix: '1=', note: 'C', pitchClass: 0, majorPitchClass: 0 });
+    expect(parseKeyLabel('1=B')).toMatchObject({ prefix: '1=', note: 'B', pitchClass: 11, accidentalBeforeLetter: false });
+    expect(parseKeyLabel('1=Bb')).toMatchObject({ prefix: '1=', note: 'Bb', pitchClass: 10, accidentalBeforeLetter: false });
+    expect(parseKeyLabel('1=bB')).toMatchObject({ prefix: '1=', note: 'Bb', pitchClass: 10, accidentalBeforeLetter: true });
+    expect(parseKeyLabel('B调')).toMatchObject({ prefix: '', note: 'B', pitchClass: 11, suffix: '调' });
+    expect(parseKeyLabel('（Bb调）')).toMatchObject({ prefix: '（', note: 'Bb', pitchClass: 10, suffix: '调）' });
     expect(parseKeyLabel('1 = E♭')).toMatchObject({ note: 'Eb', pitchClass: 3, unicodeGlyphs: true });
     expect(parseKeyLabel('1=bE')).toMatchObject({ note: 'Eb', pitchClass: 3, accidentalBeforeLetter: true });
     expect(parseKeyLabel('1=#F')).toMatchObject({ note: 'F#', pitchClass: 6, accidentalBeforeLetter: true });

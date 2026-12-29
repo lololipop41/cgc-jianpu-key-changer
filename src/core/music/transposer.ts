@@ -277,7 +277,8 @@ export function parseKeyLabel(raw: string): ParsedKeyLabel | null {
   let note: string;
   let accidentalBeforeLetter = false;
 
-  if (/^[b#]/i.test(rawNote)) {
+  // Case-sensitive check: uppercase "B" is the note B, never lowercase flat "b"
+  if (rawNote.length === 2 && /^[b#]/.test(rawNote)) {
     accidentalBeforeLetter = true;
     note = rawNote[1].toUpperCase() + rawNote[0].toLowerCase();
   } else {

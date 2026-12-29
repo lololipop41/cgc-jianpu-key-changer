@@ -142,15 +142,18 @@ function cleanOcrWord(raw: string): string {
     .replace(/^1[—–-](?=[A-Ga-g])/, '1=')
     .replace(/^[|‖•·,.;:§%$~‘’“”"'*`©®¥&]+(?=[A-Ga-g16])/, '')
     .replace(/[|‖•·,.;:/]+$/, '')
-    // Common sans-serif OCR confusion: "#" misread as "H", "h", "4", "+", "¥", "*" or doubled "H#"
-    .replace(/^([A-G](?:#|b)?\/[A-G])(?:H#|#H|[Hh4+¥*†‡])(?=$|[)\]])/, '$1#')
-    .replace(/^([A-G])(?:H#|#H|H)(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
+    // Collapse OCR sharp artifacts where "#" is flanked/replaced by "H" (e.g. "CH#Hm7" -> "C#m7", "A/CH#" -> "A/C#")
+    .replace(/^([A-G])[H#]*#[H#]*/, '$1#')
+    .replace(/^([A-G](?:#|b)?\/[A-G])[H#]*#[H#]*/, '$1#')
+    // Common sans-serif OCR confusion: "#" misread as "H", "h", "4", "+", "¥", "*"
+    .replace(/^([A-G](?:#|b)?\/[A-G])[Hh4+¥*†‡](?=$|[)\]])/, '$1#')
+    .replace(/^([A-G])H(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
     // Missing slash on common sharp slash chords (e.g. PSM.AUTO / SINGLE_WORD reading "A/C#" as "ACH")
-    .replace(/^(A)(C)(?:H#|#H|[Hh#])$/, '$1/$2#')
-    .replace(/^(D)(F)(?:H#|#H|[Hh#])$/, '$1/$2#')
-    .replace(/^(E)(G)(?:H#|#H|[Hh#])$/, '$1/$2#')
-    .replace(/^(B)(D)(?:H#|#H|[Hh#])$/, '$1/$2#')
-    .replace(/^([CDFG])(?:H#|#H|H)$/, '$1#');
+    .replace(/^(A)(C)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+    .replace(/^(D)(F)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+    .replace(/^(E)(G)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+    .replace(/^(B)(D)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+    .replace(/^([CDFG])H$/, '$1#');
 }
 
 interface OcrSymbol {
