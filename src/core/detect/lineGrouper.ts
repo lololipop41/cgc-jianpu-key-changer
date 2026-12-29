@@ -426,8 +426,18 @@ export function extractTokensFromSpans(
     const lineCtx = analyzeLineContext(clusters);
 
     for (const cluster of clusters) {
-      const clean = cluster.text.trim();
+      let clean = cluster.text.trim();
       if (!clean) continue;
+
+      // Also repair merged OCR slash-chord misreads like ["A/C", "H"] -> "A/CH" -> "A/C#"
+      if (source === 'ocr') {
+        clean = clean
+          .replace(/^([A-G](?:#|b)?\/[A-G])[Hh4+¥*†‡](?=$|[)\]])/, '$1#')
+          .replace(/^(A)(C)[Hh#]$/, '$1/$2#')
+          .replace(/^(D)(F)[Hh#]$/, '$1/$2#')
+          .replace(/^(E)(G)[Hh#]$/, '$1/$2#')
+          .replace(/^(B)(D)[Hh#]$/, '$1/$2#');
+      }
 
       if (isKeyLabel(clean)) {
         if (source === 'ocr' && cluster.confidence < minConfidence) continue;

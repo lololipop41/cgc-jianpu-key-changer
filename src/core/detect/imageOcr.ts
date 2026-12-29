@@ -141,10 +141,15 @@ function cleanOcrWord(raw: string): string {
     .replace(/^[lI|](?==[A-Ga-g])/, '1')
     .replace(/^1[—–-](?=[A-Ga-g])/, '1=')
     .replace(/^[|‖•·,.;:§%$~‘’“”"'*`©®¥&]+(?=[A-Ga-g16])/, '')
-    .replace(/[|‖•·,.;:]+$/, '')
-    // Common sans-serif OCR confusion: "#" misread as "H" (e.g. "A/CH" -> "A/C#", "FHm" -> "F#m")
-    .replace(/^([A-G](?:#|b)?\/[A-G])H(?=$|[)\]])/, '$1#')
+    .replace(/[|‖•·,.;:/]+$/, '')
+    // Common sans-serif OCR confusion: "#" misread as "H", "h", "4", "+", "¥", "*" etc.
+    .replace(/^([A-G](?:#|b)?\/[A-G])[Hh4+¥*†‡](?=$|[)\]])/, '$1#')
     .replace(/^([A-G])H(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
+    // Missing slash on common sharp slash chords (e.g. PSM.AUTO / SINGLE_WORD reading "A/C#" as "ACH")
+    .replace(/^(A)(C)[Hh#]$/, '$1/$2#')
+    .replace(/^(D)(F)[Hh#]$/, '$1/$2#')
+    .replace(/^(E)(G)[Hh#]$/, '$1/$2#')
+    .replace(/^(B)(D)[Hh#]$/, '$1/$2#')
     .replace(/^([CDFG])H$/, '$1#');
 }
 
@@ -290,8 +295,6 @@ function cropPaddedRegion(
   return out;
 }
 
-const CHORD_WHITELIST = 'ABCDEFGabcdefg#b♯♭mMsudigajonlt0123456789/()[]-+°ø';
-
 function boxesOverlap(a: BBox, b: BBox): boolean {
   const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
@@ -312,6 +315,12 @@ interface ChordBand {
  * Cropping each chord band cleanly removes barlines, Segno symbols, melody digits,
  * and lyrics so a second SINGLE_LINE OCR pass catches missed chords like "C", "C/D", "A/C#".
  */
+function medianNum(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
 function findChordBands(tokens: Token[], scale: number, prepHeight: number): ChordBand[] {
   const chords = tokens
     .filter((t) => t.kind === 'chord')
@@ -332,17 +341,111 @@ function findChordBands(tokens: Token[], scale: number, prepHeight: number): Cho
   return groups
     .filter((g) => g.length >= 2)
     .map((g) => {
-      const minY = Math.min(...g.map((t) => t.bbox.y)) * scale;
-      const maxY = Math.max(...g.map((t) => t.bbox.y + t.bbox.height)) * scale;
-      const avgH = (g.reduce((s, t) => s + t.bbox.height, 0) / g.length) * scale;
-      const padTop = Math.max(6, avgH * 0.45);
-      const padBottom = Math.max(6, avgH * 0.45);
+      // Use median top/bottom/height so one slur-clipped chord doesn't stretch the band into melody digits
+      const medY0 = medianNum(g.map((t) => t.bbox.y)) * scale;
+      const medY1 = medianNum(g.map((t) => t.bbox.y + t.bbox.height)) * scale;
+      const medH = Math.max(12, medY1 - medY0);
+      const padTop = Math.max(6, medH * 0.35);
+      const padBottom = Math.max(6, medH * 0.35);
       return {
-        y0: Math.max(0, Math.floor(minY - padTop)),
-        y1: Math.min(prepHeight, Math.ceil(maxY + padBottom)),
-        avgH,
+        y0: Math.max(0, Math.floor(medY0 - padTop)),
+        y1: Math.min(prepHeight, Math.ceil(medY1 + padBottom)),
+        avgH: medH,
       };
     });
+}
+
+interface InkBlob {
+  /** Coordinates in prepCanvas pixel space */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/**
+ * Scan a horizontal chord-band strip for dark ink clusters (e.g. a chord like `A/C#`
+ * sitting in a gap between `G/D` and `A` that Pass 1 missed or misread).
+ */
+function findInkBlobsInBand(
+  stripCanvas: HTMLCanvasElement,
+  band: ChordBand
+): InkBlob[] {
+  const ctx = stripCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return [];
+
+  const w = stripCanvas.width;
+  const h = stripCanvas.height;
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  // Count dark pixels per column (prepCanvas is already contrast-stretched grayscale)
+  const colCounts = new Uint16Array(w);
+  for (let x = 0; x < w; x += 1) {
+    let dark = 0;
+    for (let y = 0; y < h; y += 1) {
+      const lum = data[(y * w + x) * 4];
+      if (lum < 170) dark += 1;
+    }
+    colCounts[x] = dark;
+  }
+
+  // Group contiguous ink columns, merging small intra-chord gaps (like inside "A/C#")
+  const maxIntraGap = Math.max(8, Math.round(band.avgH * 0.55));
+  const intervals: Array<{ x0: number; x1: number }> = [];
+  let inBlob = false;
+  let startX = 0;
+  let lastInkX = 0;
+
+  for (let x = 0; x < w; x += 1) {
+    if (colCounts[x] >= 2) {
+      if (!inBlob) {
+        inBlob = true;
+        startX = x;
+      }
+      lastInkX = x;
+    } else if (inBlob && x - lastInkX > maxIntraGap) {
+      intervals.push({ x0: startX, x1: lastInkX + 1 });
+      inBlob = false;
+    }
+  }
+  if (inBlob) {
+    intervals.push({ x0: startX, x1: lastInkX + 1 });
+  }
+
+  const blobs: InkBlob[] = [];
+  const minW = Math.max(6, band.avgH * 0.22);
+  const maxW = band.avgH * 5.2;
+
+  for (const iv of intervals) {
+    const bw = iv.x1 - iv.x0;
+    if (bw < minW || bw > maxW) continue;
+
+    // Measure tight vertical ink bounds within this horizontal cluster
+    let topY = h;
+    let botY = 0;
+    for (let y = 0; y < h; y += 1) {
+      let rowDark = 0;
+      for (let x = iv.x0; x < iv.x1; x += 1) {
+        if (data[(y * w + x) * 4] < 170) rowDark += 1;
+      }
+      if (rowDark >= 2) {
+        if (y < topY) topY = y;
+        if (y > botY) botY = y;
+      }
+    }
+
+    const bh = botY - topY + 1;
+    if (botY <= topY || bh < band.avgH * 0.45) continue;
+
+    blobs.push({
+      x0: iv.x0,
+      y0: band.y0 + topY,
+      x1: iv.x1,
+      y1: band.y0 + botY + 1,
+    });
+  }
+
+  return blobs;
 }
 
 function cropHorizontalBand(
@@ -418,13 +521,15 @@ export class TesseractOcrDetector implements PageDetector {
     });
     const mergedTokens: Token[] = [...pass1Tokens];
 
-    // Pass 2: Focused single-line OCR pass on each horizontal chord row to catch
-    // isolated chords like "C", "F", "G" (even near Segno symbols) or slash chords like "A/C#".
+    // Pass 2: Focused gap scanner on each detected chord row.
+    // Finds dark ink clusters that do not overlap any Pass 1 token (e.g. a missed "A/C#", "C", or "G"),
+    // crops each cluster individually with white padding, and reads it with SINGLE_LINE (no whitelist,
+    // which performs far better on isolated chords than a whitelisted full-width strip).
     const bands = findChordBands(pass1Tokens, scale, prepCanvas.height);
     if (bands.length > 0) {
       await worker.setParameters({
         tessedit_pageseg_mode: PSM.SINGLE_LINE,
-        tessedit_char_whitelist: CHORD_WHITELIST,
+        tessedit_char_whitelist: '',
         preserve_interword_spaces: '1',
         user_defined_dpi: '300',
       });
@@ -441,35 +546,75 @@ export class TesseractOcrDetector implements PageDetector {
         });
 
         const stripCanvas = cropHorizontalBand(prepCanvas, band.y0, band.y1);
-        const stripRes = await worker.recognize(stripCanvas, {}, { blocks: true });
+        const blobs = findInkBlobsInBand(stripCanvas, band);
 
-        const stripSpans: RawSpan[] = [];
-        for (const block of stripRes.data.blocks ?? []) {
-          for (const paragraph of block.paragraphs) {
-            for (const line of paragraph.lines) {
-              for (const word of line.words) {
-                const span = wordToCleanSpan(word, scale, band.y0);
-                if (!span) continue;
+        for (const blob of blobs) {
+          const blobBBox: BBox = {
+            x: blob.x0 / scale,
+            y: blob.y0 / scale,
+            width: Math.max(1, (blob.x1 - blob.x0) / scale),
+            height: Math.max(1, (blob.y1 - blob.y0) / scale),
+          };
+          if (mergedTokens.some((t) => boxesOverlap(t.bbox, blobBBox))) continue;
 
-                // Skip stray tiny specks far smaller than real chords on this row
-                if (span.bbox.height < (band.avgH / scale) * 0.5) continue;
+          const pad = Math.max(4, Math.round(band.avgH * 0.16));
+          const blobCanvas = cropPaddedRegion(
+            prepCanvas,
+            blob.x0 - pad,
+            blob.y0 - pad,
+            blob.x1 + pad,
+            blob.y1 + pad,
+            24
+          );
 
-                stripSpans.push(span);
+          const blobRes = await worker.recognize(blobCanvas, {}, { blocks: true });
+          const blobWords =
+            blobRes.data.blocks?.flatMap((b) =>
+              b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))
+            ) ?? [];
+
+          // Prefer cleaned word-level symbol trimming (handles Segno-adjacent blobs too)
+          let matchedText: string | null = null;
+          let matchedConf = 0;
+          const combinedRaw = cleanOcrWord((blobRes.data.text ?? '').replace(/\s+/g, ''));
+
+          if (combinedRaw && isChordSymbol(combinedRaw)) {
+            matchedText = combinedRaw;
+            const symConfs = blobWords.flatMap(
+              (w) =>
+                w.symbols
+                  ?.map((s) => s.confidence)
+                  .filter((c): c is number => typeof c === 'number' && c >= 0) ?? []
+            );
+            const wordConf = Math.max(0, Math.min(1, (blobRes.data.confidence ?? 0) / 100));
+            const avgSymConf =
+              symConfs.length > 0
+                ? Math.max(0, Math.min(1, symConfs.reduce((a, b) => a + b, 0) / symConfs.length / 100))
+                : wordConf;
+            matchedConf = Math.max(wordConf, avgSymConf);
+          } else {
+            for (const w of blobWords) {
+              const span = wordToCleanSpan(w, scale);
+              if (span && isChordSymbol(span.text)) {
+                matchedText = span.text;
+                matchedConf = span.confidence;
+                break;
               }
             }
           }
-        }
 
-        // Group/merge adjacent fragments in Pass 2 so split slash chords like ["A/C", "#"] recover!
-        const stripTokens = extractTokensFromSpans(stripSpans, ctx.pageIndex, 'ocr', {
-          minConfidence,
-        });
+          if (!matchedText || matchedConf < minConfidence) continue;
 
-        for (const candidate of stripTokens) {
-          if (candidate.kind !== 'chord') continue;
-          // Skip if Pass 1 already detected a token at this position
-          if (mergedTokens.some((t) => boxesOverlap(t.bbox, candidate.bbox))) continue;
-          mergedTokens.push(candidate);
+          mergedTokens.push({
+            id: createTokenId('chd'),
+            pageIndex: ctx.pageIndex,
+            text: matchedText,
+            kind: 'chord',
+            bbox: blobBBox,
+            confidence: matchedConf,
+            source: 'ocr',
+            enabled: true,
+          });
         }
       }
 

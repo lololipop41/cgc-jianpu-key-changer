@@ -191,4 +191,16 @@ describe('lineGrouper span merging & filtering', () => {
     expect(anchors[0].rightLimitX).toBe(897);
     expect(anchors[0].fullBBox).toEqual({ x: 810, y: 34, width: 238, height: 68 });
   });
+
+  it('repairs split or slashless OCR misreads like ["A/C", "H"] and "ACH" into A/C#', () => {
+    const spans: RawSpan[] = [
+      { text: 'A/C', bbox: { x: 100, y: 80, width: 42, height: 26 }, confidence: 0.9 },
+      { text: 'H', bbox: { x: 144, y: 80, width: 16, height: 26 }, confidence: 0.85 },
+      { text: 'ACH', bbox: { x: 260, y: 80, width: 58, height: 26 }, confidence: 0.45 },
+      { text: 'DFH', bbox: { x: 400, y: 80, width: 58, height: 26 }, confidence: 0.5 },
+    ];
+
+    const tokens = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.3 });
+    expect(tokens.map((t) => t.text)).toEqual(['A/C#', 'A/C#', 'D/F#']);
+  });
 });
