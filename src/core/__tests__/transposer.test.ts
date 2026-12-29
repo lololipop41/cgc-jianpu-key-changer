@@ -41,6 +41,7 @@ describe('key label parsing & transposition', () => {
     expect(transposeKeyLabel('（F调）', { semitones: 2, targetKey: 'G', accidentalStyle: 'auto' })).toBe('（G调）');
     expect(transposeKeyLabel('（F调）', { semitones: -2, targetKey: 'Eb', accidentalStyle: 'auto' })).toBe('（Eb调）');
     expect(transposeKeyLabel('（G原调）', { semitones: 2, targetKey: 'A', accidentalStyle: 'auto' })).toBe('（A原调）');
+    expect(transposeKeyLabel('（原调G）', { semitones: 2, targetKey: 'A', accidentalStyle: 'auto' })).toBe('（原调A）');
   });
 
   it('computes shortest signed semitone interval between keys', () => {

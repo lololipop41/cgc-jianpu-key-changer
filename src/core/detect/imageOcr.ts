@@ -1,7 +1,5 @@
 import type { Worker } from 'tesseract.js';
-import { isChordSymbol } from '../music';
 import {
-  createTokenId,
   extractChineseKeyTokensFromSpans,
   extractTokensFromSpans,
 } from './lineGrouper';
@@ -30,9 +28,9 @@ async function getOcrWorker(
         },
       });
 
-      // Sparse text mode works far better for sheet music with scattered chords & key labels.
+      // Sparse text works well for English chords; AUTO works much better for mixed Chinese titles.
       await worker.setParameters({
-        tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+        tessedit_pageseg_mode: lang === 'chi_sim' ? PSM.AUTO : PSM.SPARSE_TEXT,
         preserve_interword_spaces: '1',
         user_defined_dpi: '300',
       });
@@ -139,7 +137,7 @@ function cleanOcrWord(raw: string): string {
     .trim()
     .replace(/^[lI|](?==[A-Ga-g])/, '1')
     .replace(/^1[—–-](?=[A-Ga-g])/, '1=')
-    .replace(/^[|‖•·,.;:]+(?=[A-Ga-g16])/, '')
+    .replace(/^[|‖•·,.;:§%$~‘’“”"'*`©®¥&]+(?=[A-Ga-g16])/, '')
     .replace(/[|‖•·,.;:]+$/, '');
 }
 
@@ -188,8 +186,8 @@ function findChordBands(tokens: Token[], scale: number, prepHeight: number): Cho
       const minY = Math.min(...g.map((t) => t.bbox.y)) * scale;
       const maxY = Math.max(...g.map((t) => t.bbox.y + t.bbox.height)) * scale;
       const avgH = (g.reduce((s, t) => s + t.bbox.height, 0) / g.length) * scale;
-      const padTop = Math.max(4, avgH * 0.35);
-      const padBottom = Math.max(4, avgH * 0.35);
+      const padTop = Math.max(6, avgH * 0.45);
+      const padBottom = Math.max(6, avgH * 0.45);
       return {
         y0: Math.max(0, Math.floor(minY - padTop)),
         y1: Math.min(prepHeight, Math.ceil(maxY + padBottom)),
@@ -229,7 +227,8 @@ export class TesseractOcrDetector implements PageDetector {
 
     const { PSM } = await import('tesseract.js');
     const includeChinese = Boolean(ctx.includeChineseKeys);
-    const pass1Weight = includeChinese ? 0.56 : 0.72;
+    const minConfidence = Math.max(0.05, Math.min(0.95, ctx.minConfidence ?? 0.35));
+    const pass1Weight = includeChinese ? 0.48 : 0.68;
     const worker = await getOcrWorker('eng', (p, status) => {
       const label =
         status === 'recognizing text'
@@ -237,7 +236,7 @@ export class TesseractOcrDetector implements PageDetector {
           : `Loading OCR: ${status} (${Math.round(p * 100)}%)…`;
       ctx.onProgress?.({
         stage: 'ocr',
-        progress: p * pass1Weight,
+        progress: 0.05 + p * pass1Weight,
         message: label,
       });
     });
@@ -276,11 +275,13 @@ export class TesseractOcrDetector implements PageDetector {
       }
     }
 
-    const pass1Tokens = extractTokensFromSpans(spans, ctx.pageIndex, 'ocr');
+    const pass1Tokens = extractTokensFromSpans(spans, ctx.pageIndex, 'ocr', {
+      minConfidence,
+    });
     const mergedTokens: Token[] = [...pass1Tokens];
 
     // Pass 2: Focused single-line OCR pass on each horizontal chord row to catch
-    // isolated chords like "C", "F", "G" or slash chords like "C/D", "A/C#".
+    // isolated chords like "C", "F", "G" (even near Segno symbols) or slash chords like "A/C#".
     const bands = findChordBands(pass1Tokens, scale, prepCanvas.height);
     if (bands.length > 0) {
       await worker.setParameters({
@@ -290,26 +291,27 @@ export class TesseractOcrDetector implements PageDetector {
         user_defined_dpi: '300',
       });
 
+      const pass2Start = 0.05 + pass1Weight;
+      const pass2Span = includeChinese ? 0.2 : 0.25;
+
       for (let i = 0; i < bands.length; i += 1) {
         const band = bands[i];
         ctx.onProgress?.({
           stage: 'ocr',
-          progress: 0.74 + ((i + 1) / bands.length) * 0.24,
+          progress: pass2Start + ((i + 1) / bands.length) * pass2Span,
           message: `Double-checking chord row ${i + 1} of ${bands.length}…`,
         });
 
         const stripCanvas = cropHorizontalBand(prepCanvas, band.y0, band.y1);
         const stripRes = await worker.recognize(stripCanvas, {}, { blocks: true });
 
+        const stripSpans: RawSpan[] = [];
         for (const block of stripRes.data.blocks ?? []) {
           for (const paragraph of block.paragraphs) {
             for (const line of paragraph.lines) {
               for (const word of line.words) {
                 const text = cleanOcrWord(word.text);
-                if (!text || !isChordSymbol(text)) continue;
-
-                const conf = Math.max(0, Math.min(1, (word.confidence ?? 0) / 100));
-                if (conf < 0.35) continue;
+                if (!text) continue;
 
                 const candidateBBox: BBox = {
                   x: word.bbox.x0 / scale,
@@ -319,23 +321,28 @@ export class TesseractOcrDetector implements PageDetector {
                 };
 
                 // Skip stray tiny specks far smaller than real chords on this row
-                if (candidateBBox.height < (band.avgH / scale) * 0.55) continue;
-                // Skip if Pass 1 already detected a token at this position
-                if (mergedTokens.some((t) => boxesOverlap(t.bbox, candidateBBox))) continue;
+                if (candidateBBox.height < (band.avgH / scale) * 0.5) continue;
 
-                mergedTokens.push({
-                  id: createTokenId('chd'),
-                  pageIndex: ctx.pageIndex,
+                stripSpans.push({
                   text,
-                  kind: 'chord',
                   bbox: candidateBBox,
-                  confidence: conf,
-                  source: 'ocr',
-                  enabled: true,
+                  confidence: Math.max(0, Math.min(1, (word.confidence ?? 0) / 100)),
                 });
               }
             }
           }
+        }
+
+        // Group/merge adjacent fragments in Pass 2 so split slash chords like ["A/C", "#"] recover!
+        const stripTokens = extractTokensFromSpans(stripSpans, ctx.pageIndex, 'ocr', {
+          minConfidence,
+        });
+
+        for (const candidate of stripTokens) {
+          if (candidate.kind !== 'chord') continue;
+          // Skip if Pass 1 already detected a token at this position
+          if (mergedTokens.some((t) => boxesOverlap(t.bbox, candidate.bbox))) continue;
+          mergedTokens.push(candidate);
         }
       }
 
@@ -347,9 +354,10 @@ export class TesseractOcrDetector implements PageDetector {
       });
     }
 
-    // Pass 3 (Optional): Lightweight Chinese OCR (chi_sim) on the top 28% header strip
+    // Pass 3 (Optional): Chinese OCR (chi_sim) on the top 32% header strip
     // to automatically detect Chinese key labels like （G原调）, （F调）, and 原调G.
     if (includeChinese) {
+      const pass3Start = 0.73;
       const chiWorker = await getOcrWorker('chi_sim', (p, status) => {
         const label =
           status === 'recognizing text'
@@ -357,12 +365,18 @@ export class TesseractOcrDetector implements PageDetector {
             : `Loading Chinese OCR pack (once): ${status} (${Math.round(p * 100)}%)…`;
         ctx.onProgress?.({
           stage: 'ocr',
-          progress: 0.76 + p * 0.22,
+          progress: pass3Start + p * 0.25,
           message: label,
         });
       });
 
-      const headerHeight = Math.max(1, Math.round(prepCanvas.height * 0.28));
+      await chiWorker.setParameters({
+        tessedit_pageseg_mode: PSM.AUTO,
+        preserve_interword_spaces: '1',
+        user_defined_dpi: '300',
+      });
+
+      const headerHeight = Math.max(1, Math.round(prepCanvas.height * 0.32));
       const headerCanvas = cropHorizontalBand(prepCanvas, 0, headerHeight);
       const chiRes = await chiWorker.recognize(headerCanvas, {}, { blocks: true });
       currentProgressCallback = null;
@@ -374,6 +388,15 @@ export class TesseractOcrDetector implements PageDetector {
             for (const word of line.words) {
               const raw = word.text.trim();
               if (!raw) continue;
+              const symbols = word.symbols?.map((sym) => ({
+                text: sym.text,
+                bbox: {
+                  x: sym.bbox.x0 / scale,
+                  y: sym.bbox.y0 / scale,
+                  width: Math.max(1, (sym.bbox.x1 - sym.bbox.x0) / scale),
+                  height: Math.max(1, (sym.bbox.y1 - sym.bbox.y0) / scale),
+                },
+              }));
               chiSpans.push({
                 text: raw,
                 bbox: {
@@ -383,21 +406,51 @@ export class TesseractOcrDetector implements PageDetector {
                   height: Math.max(1, (word.bbox.y1 - word.bbox.y0) / scale),
                 },
                 confidence: Math.max(0, Math.min(1, (word.confidence ?? 0) / 100)),
+                symbols,
               });
             }
           }
         }
       }
 
+      // Compute a reference body height (preferring a small key label, falling back to median chord height)
       const refKey = mergedTokens.find((t) => t.kind === 'key');
+      const sortedHeights = mergedTokens.map((t) => t.bbox.height).sort((a, b) => a - b);
+      const medianHeight =
+        sortedHeights.length > 0 ? sortedHeights[Math.floor(sortedHeights.length / 2)] : undefined;
       const chiKeys = extractChineseKeyTokensFromSpans(
         chiSpans,
         ctx.pageIndex,
-        refKey?.bbox.height
+        refKey?.bbox.height ?? medianHeight,
+        { minConfidence }
       );
 
+      // Replace any shorter overlapping Pass 1 hit (e.g. a lone "G" inside "（G原调）")
+      // so the full title key label is changed together in title size and format.
       for (const keyTok of chiKeys) {
-        if (!mergedTokens.some((t) => boxesOverlap(t.bbox, keyTok.bbox))) {
+        const overlappingIndices: number[] = [];
+        for (let i = 0; i < mergedTokens.length; i += 1) {
+          if (boxesOverlap(mergedTokens[i].bbox, keyTok.bbox)) {
+            overlappingIndices.push(i);
+          }
+        }
+
+        const shouldReplace =
+          overlappingIndices.length > 0 &&
+          overlappingIndices.every((idx) => {
+            const existing = mergedTokens[idx];
+            return (
+              existing.kind !== 'key' ||
+              !/[\u4e00-\u9fa5]/.test(existing.text)
+            );
+          });
+
+        if (overlappingIndices.length === 0) {
+          mergedTokens.push(keyTok);
+        } else if (shouldReplace) {
+          for (let j = overlappingIndices.length - 1; j >= 0; j -= 1) {
+            mergedTokens.splice(overlappingIndices[j], 1);
+          }
           mergedTokens.push(keyTok);
         }
       }

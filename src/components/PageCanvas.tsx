@@ -1,13 +1,16 @@
-import { Check, Eye, EyeOff, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Check, Eye, EyeOff, Minus, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isChordSymbol, isKeyLabel, transposeToken } from '../core/music';
-import { renderPatchedPage } from '../core/render';
+import {
+  computeUniformFontMetrics,
+  renderPatchedPage,
+  resolveTokenFontSize,
+} from '../core/render';
 import type { BBox, NormalizedPage, Token, TokenKind, TranspositionOptions } from '../core/types';
 
 type ResizeHandle = 'nw' | 'ne' | 'sw' | 'se' | 'e' | 's';
 
 type InteractionState =
-  | { mode: 'draw'; startX: number; startY: number }
   | { mode: 'move'; tokenId: string; startX: number; startY: number; origBBox: BBox }
   | {
       mode: 'resize';
@@ -24,7 +27,6 @@ interface PageCanvasProps {
   showOriginal: boolean;
   showHighlights: boolean;
   selectedTokenId: string | null;
-  addMode: boolean;
   autoFocusTokenId?: string | null;
   onSelectToken: (tokenId: string | null) => void;
   onAddTokenAtBBox: (bbox: BBox) => void;
@@ -39,7 +41,6 @@ export function PageCanvas({
   showOriginal,
   showHighlights,
   selectedTokenId,
-  addMode,
   autoFocusTokenId,
   onSelectToken,
   onAddTokenAtBBox,
@@ -52,14 +53,25 @@ export function PageCanvas({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
-  const [dragRect, setDragRect] = useState<BBox | null>(null);
 
   const selectedToken = page.tokens.find((t) => t.id === selectedTokenId) ?? null;
   const [inlineText, setInlineText] = useState('');
+  const [fontSizeInput, setFontSizeInput] = useState('');
+
+  const fontMetrics = useMemo(() => computeUniformFontMetrics(page.tokens), [page.tokens]);
+  const effectiveFontSize = selectedToken
+    ? Math.round(resolveTokenFontSize(selectedToken, fontMetrics))
+    : 24;
 
   useEffect(() => {
     setInlineText(selectedToken?.text ?? '');
   }, [selectedToken?.id, selectedToken?.text]);
+
+  useEffect(() => {
+    if (selectedToken) {
+      setFontSizeInput(String(Math.round(resolveTokenFontSize(selectedToken, fontMetrics))));
+    }
+  }, [selectedToken?.id, selectedToken?.fontSize, selectedToken?.customFontSize, fontMetrics]);
 
   useEffect(() => {
     if (selectedTokenId && selectedTokenId === autoFocusTokenId) {
@@ -176,14 +188,6 @@ export function PageCanvas({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = toPageCoords(e.clientX, e.clientY);
-
-    if (addMode) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setInteraction({ mode: 'draw', startX: pt.x, startY: pt.y });
-      setDragRect({ x: pt.x, y: pt.y, width: 1, height: 1 });
-      return;
-    }
-
     const hit = hitTestToken(pt);
     onSelectToken(hit?.id ?? null);
   };
@@ -233,16 +237,6 @@ export function PageCanvas({
   const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!interaction) return;
     const pt = toPageCoords(e.clientX, e.clientY);
-
-    if (interaction.mode === 'draw') {
-      setDragRect({
-        x: Math.min(interaction.startX, pt.x),
-        y: Math.min(interaction.startY, pt.y),
-        width: Math.abs(pt.x - interaction.startX),
-        height: Math.abs(pt.y - interaction.startY),
-      });
-      return;
-    }
 
     const token = page.tokens.find((t) => t.id === interaction.tokenId);
     if (!token) return;
@@ -294,22 +288,6 @@ export function PageCanvas({
 
   const handleContainerPointerUp = () => {
     if (!interaction) return;
-
-    if (interaction.mode === 'draw') {
-      const rect = dragRect;
-      setDragRect(null);
-      if (!rect || (rect.width < 10 && rect.height < 10)) {
-        onAddTokenAtBBox(getDefaultChordBox(interaction.startX, interaction.startY));
-      } else {
-        onAddTokenAtBBox({
-          x: rect.x,
-          y: rect.y,
-          width: Math.max(12, rect.width),
-          height: Math.max(12, rect.height),
-        });
-      }
-    }
-
     setInteraction(null);
   };
 
@@ -317,17 +295,46 @@ export function PageCanvas({
     if (!selectedToken) return;
     const trimmed = (nextText ?? inlineText).trim();
     if (!trimmed) return;
-    let nextKind: TokenKind = selectedToken.kind;
+    let nextKind: TokenKind;
     if (isKeyLabel(trimmed)) nextKind = 'key';
     else if (isChordSymbol(trimmed)) nextKind = 'chord';
+    else nextKind = 'text';
 
-    if (trimmed !== selectedToken.text || nextKind !== selectedToken.kind) {
+    if (trimmed !== selectedToken.text || nextKind !== selectedToken.kind || !selectedToken.forcePatch) {
       onUpdateToken({
         ...selectedToken,
         text: trimmed,
         kind: nextKind,
+        forcePatch: true,
       });
     }
+  };
+
+  const applyFontSize = (nextSize: number) => {
+    if (!selectedToken || !Number.isFinite(nextSize)) return;
+    const clamped = Math.max(8, Math.min(240, Math.round(nextSize)));
+    setFontSizeInput(String(clamped));
+    onUpdateToken({
+      ...selectedToken,
+      fontSize: clamped,
+      customFontSize: true,
+      forcePatch: true,
+    });
+  };
+
+  const cycleKind = () => {
+    if (!selectedToken) return;
+    const nextKind: TokenKind =
+      selectedToken.kind === 'chord'
+        ? 'key'
+        : selectedToken.kind === 'key'
+        ? 'text'
+        : 'chord';
+    onUpdateToken({
+      ...selectedToken,
+      kind: nextKind,
+      forcePatch: nextKind === 'text' ? true : selectedToken.forcePatch,
+    });
   };
 
   const selectedStyle = selectedToken
@@ -340,20 +347,11 @@ export function PageCanvas({
     : undefined;
 
   const toolbarNearTop = selectedToken ? selectedToken.bbox.y / page.height < 0.14 : false;
-  const toolbarNearRight = selectedToken ? selectedToken.bbox.x / page.width > 0.65 : false;
+  const toolbarNearRight = selectedToken ? selectedToken.bbox.x / page.width > 0.52 : false;
 
   const preview = selectedToken
     ? transposeToken({ text: inlineText || selectedToken.text, kind: selectedToken.kind }, transposition)
     : null;
-
-  const dragStyle = dragRect
-    ? {
-        left: `${(dragRect.x / page.width) * 100}%`,
-        top: `${(dragRect.y / page.height) * 100}%`,
-        width: `${(dragRect.width / page.width) * 100}%`,
-        height: `${(dragRect.height / page.height) * 100}%`,
-      }
-    : undefined;
 
   return (
     <div
@@ -367,21 +365,11 @@ export function PageCanvas({
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
         onDoubleClick={handleCanvasDoubleClick}
-        className={`block h-auto w-full select-none rounded-xl ${
-          addMode ? 'cursor-crosshair' : 'cursor-default'
-        }`}
+        className="block h-auto w-full cursor-default select-none rounded-xl"
       />
 
-      {/* Draw-new-box marquee */}
-      {dragRect && dragStyle && (
-        <div
-          style={dragStyle}
-          className="pointer-events-none absolute border-2 border-dashed border-blue-600 bg-blue-500/15"
-        />
-      )}
-
       {/* Direct on-canvas drag/resize overlay & floating mini-toolbar */}
-      {selectedToken && selectedStyle && !showOriginal && !addMode && (
+      {selectedToken && selectedStyle && !showOriginal && (
         <div style={selectedStyle} className="absolute z-10">
           {/* Draggable body to move box */}
           <div
@@ -418,7 +406,7 @@ export function PageCanvas({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
-            className={`absolute z-20 flex flex-nowrap items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-lg backdrop-blur ${
+            className={`absolute z-20 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-lg backdrop-blur sm:flex-nowrap ${
               toolbarNearTop ? 'top-full mt-2.5' : 'bottom-full mb-2.5'
             } ${toolbarNearRight ? 'right-0' : 'left-0'}`}
           >
@@ -429,12 +417,17 @@ export function PageCanvas({
               onChange={(e) => {
                 const next = e.target.value;
                 setInlineText(next);
-                const trimmed = next.trim();
-                if (isKeyLabel(trimmed) || isChordSymbol(trimmed)) {
-                  commitInlineText(trimmed);
+                if (next.trim().length > 0) {
+                  commitInlineText(next);
                 }
               }}
-              onBlur={() => commitInlineText()}
+              onBlur={() => {
+                if (inlineText.trim().length === 0) {
+                  setInlineText(selectedToken.text);
+                } else {
+                  commitInlineText();
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   commitInlineText();
@@ -445,8 +438,8 @@ export function PageCanvas({
                 }
               }}
               aria-label="Edit text"
-              placeholder="C / 1=G / G原调"
-              className="w-24 rounded-md border border-slate-300 px-2 py-1 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              placeholder="Free text / C / （G原调）"
+              className="w-28 rounded-md border border-slate-300 px-2 py-1 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-36"
             />
 
             {preview && selectedToken.enabled && preview.changed && (
@@ -455,22 +448,79 @@ export function PageCanvas({
               </span>
             )}
 
+            {/* Font size control */}
+            <div
+              className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50"
+              title="Font size (px)"
+            >
+              <button
+                type="button"
+                onClick={() => applyFontSize(effectiveFontSize - 2)}
+                aria-label="Decrease font size"
+                className="px-1 py-1 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <input
+                type="number"
+                min={8}
+                max={240}
+                value={fontSizeInput}
+                onChange={(e) => {
+                  setFontSizeInput(e.target.value);
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val) && val >= 8 && val <= 240) {
+                    applyFontSize(val);
+                  }
+                }}
+                onBlur={() => {
+                  const val = Number(fontSizeInput);
+                  if (Number.isFinite(val) && val > 0) {
+                    applyFontSize(val);
+                  } else {
+                    setFontSizeInput(String(effectiveFontSize));
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const val = Number(fontSizeInput);
+                    if (Number.isFinite(val) && val > 0) applyFontSize(val);
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    onSelectToken(null);
+                  }
+                }}
+                aria-label="Font size in pixels"
+                className="w-10 bg-transparent px-0.5 py-0.5 text-center font-mono text-[11px] font-medium text-slate-800 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+              <button
+                type="button"
+                onClick={() => applyFontSize(effectiveFontSize + 2)}
+                aria-label="Increase font size"
+                className="px-1 py-1 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() =>
-                onUpdateToken({
-                  ...selectedToken,
-                  kind: selectedToken.kind === 'key' ? 'chord' : 'key',
-                })
-              }
-              title="Switch between Chord and Key label"
+              onClick={cycleKind}
+              title="Switch between Chord, Key label, and Free text"
               className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${
                 selectedToken.kind === 'key'
                   ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                  : selectedToken.kind === 'text'
+                  ? 'bg-indigo-100 text-indigo-800 hover:bg-indigo-200'
                   : 'bg-teal-100 text-teal-800 hover:bg-teal-200'
               }`}
             >
-              {selectedToken.kind === 'key' ? 'Key' : 'Chord'}
+              {selectedToken.kind === 'key'
+                ? 'Key'
+                : selectedToken.kind === 'text'
+                ? 'Text'
+                : 'Chord'}
             </button>
 
             <button
@@ -479,6 +529,7 @@ export function PageCanvas({
                 onUpdateToken({
                   ...selectedToken,
                   fontBold: !selectedToken.fontBold,
+                  forcePatch: true,
                 })
               }
               title="Toggle Bold / Regular"

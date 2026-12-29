@@ -7,6 +7,8 @@ export interface DetectorContext {
   sourceCanvas: HTMLCanvasElement;
   /** When true, runs an extra chi_sim pass on the header to auto-detect labels like （G原调） / （F调）. */
   includeChineseKeys?: boolean;
+  /** Minimum OCR confidence threshold in range 0..1 (default 0.35). */
+  minConfidence?: number;
   onProgress?: (progress: Partial<DetectionProgress>) => void;
 }
 

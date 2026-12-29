@@ -51,6 +51,8 @@ export function TokenEditorPopover({
       if (kind !== 'key') setKind('key');
     } else if (isChordSymbol(trimmed)) {
       if (kind !== 'chord') setKind('chord');
+    } else if (kind !== 'text') {
+      setKind('text');
     }
   };
 
@@ -121,7 +123,7 @@ export function TokenEditorPopover({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="grid flex-1 grid-cols-2 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium">
+          <div className="grid flex-1 grid-cols-3 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium">
             <button
               type="button"
               onClick={() => {
@@ -134,7 +136,7 @@ export function TokenEditorPopover({
                   : 'text-slate-500 hover:text-slate-700'
               }`}
             >
-              Key label
+              Key
             </button>
             <button
               type="button"
@@ -149,6 +151,20 @@ export function TokenEditorPopover({
               }`}
             >
               Chord
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setKind('text');
+                commit({ kind: 'text', forcePatch: true });
+              }}
+              className={`rounded-md py-1.5 transition ${
+                kind === 'text'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Text
             </button>
           </div>
 

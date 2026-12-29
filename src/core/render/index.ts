@@ -1,6 +1,7 @@
 export {
   computeUniformFontMetrics,
   estimateEmSizeFromToken,
+  hasCjkOrFullWidthGlyph,
   hasDescenderGlyph,
   resolveTokenBaselineY,
   resolveTokenFontSize,

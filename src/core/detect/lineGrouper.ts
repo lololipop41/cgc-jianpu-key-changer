@@ -254,11 +254,169 @@ function analyzeLineContext(clusters: RawSpan[]): {
   return { chordCount, nonChordCount, isChordLine, isLyricLine };
 }
 
+export interface ExtractTokensOptions {
+  /** Minimum OCR confidence threshold in range 0..1 (default 0.35) */
+  minConfidence?: number;
+}
+
+/**
+ * Character width weight for proportional sub-bbox estimation when exact symbol boxes
+ * are unavailable (CJK/full-width chars are roughly square; ASCII is narrower).
+ */
+function charWidthWeight(ch: string): number {
+  return /[\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]/.test(ch) ? 1.0 : 0.58;
+}
+
+function estimateCharBoxes(span: RawSpan): Array<{ ch: string; bbox: BBox; confidence: number }> {
+  const chars = Array.from(span.text);
+  if (chars.length === 0) return [];
+
+  // Use exact OCR symbol boxes when they match the span characters
+  if (span.symbols && span.symbols.length === chars.length) {
+    return chars.map((ch, idx) => ({
+      ch,
+      bbox: span.symbols![idx].bbox,
+      confidence: span.confidence,
+    }));
+  }
+
+  // Fallback: proportional width split across span.bbox
+  const weights = chars.map(charWidthWeight);
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+  let cursor = 0;
+  return chars.map((ch, idx) => {
+    const startRatio = cursor / totalWeight;
+    const widthRatio = weights[idx] / totalWeight;
+    cursor += weights[idx];
+    return {
+      ch,
+      bbox: {
+        x: span.bbox.x + span.bbox.width * startRatio,
+        y: span.bbox.y,
+        width: Math.max(1, span.bbox.width * widthRatio),
+        height: span.bbox.height,
+      },
+      confidence: span.confidence,
+    };
+  });
+}
+
+function normalizeFullWidthLettersForRegex(text: string): string {
+  return text
+    .replace(/[\uFF21-\uFF3A\uFF41-\uFF5A]/g, (ch) =>
+      String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+    )
+    .replace(/♯/g, '#')
+    .replace(/♭/g, 'b');
+}
+
+const CHINESE_KEY_SUBSTRING_REGEX =
+  /(?:[（(\[【]\s*[b#]?[A-Ga-g][b#]?\s*(?:m|min|major|minor)?\s*(?:原調|原调|調|调)\s*[）)\]】]|[（(\[【]\s*(?:原調|原调|調|调)\s*[:=：＝]?\s*[b#]?[A-Ga-g][b#]?\s*[）)\]】]|(?<![A-Za-z])[b#]?[A-Ga-g][b#]?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|原調|原调|調|调)|(?:原調|原调|調|调)\s*[:=：＝]?\s*[b#]?[A-Ga-g][b#]?(?![A-Za-z]))/gi;
+
+function extractChineseKeyMatchesFromSpanSequence(
+  spans: RawSpan[],
+  pageIndex: number,
+  source: DetectionSource,
+  referenceKeyHeight?: number,
+  minConfidence = 0.2
+): Token[] {
+  if (spans.length === 0) return [];
+
+  // Split a line into contiguous chunks (allow generous gaps inside Chinese titles)
+  const chunks: RawSpan[][] = [[spans[0]]];
+  for (let i = 1; i < spans.length; i += 1) {
+    const prev = spans[i - 1];
+    const curr = spans[i];
+    const gap = curr.bbox.x - (prev.bbox.x + prev.bbox.width);
+    const avgH = (prev.bbox.height + curr.bbox.height) / 2;
+    if (gap > avgH * 2.2 || gap < -avgH * 0.8) {
+      chunks.push([curr]);
+    } else {
+      chunks[chunks.length - 1].push(curr);
+    }
+  }
+
+  const found: Token[] = [];
+
+  for (const chunk of chunks) {
+    const charEntries: Array<{ ch: string; bbox: BBox; confidence: number; fontBold?: boolean; fontSize?: number; baselineY?: number }> = [];
+    for (const span of chunk) {
+      const boxes = estimateCharBoxes(span);
+      for (const b of boxes) {
+        charEntries.push({
+          ...b,
+          fontBold: span.fontBold,
+          fontSize: span.fontSize,
+          baselineY: span.baselineY,
+        });
+      }
+    }
+
+    const rawText = charEntries.map((c) => c.ch).join('');
+    if (!/(?:原調|原调|調|调)/.test(rawText)) continue;
+
+    // Preserve 1:1 char length while normalizing full-width Latin letters and accidentals
+    const normText = charEntries
+      .map((c) => normalizeFullWidthLettersForRegex(c.ch))
+      .join('');
+
+    CHINESE_KEY_SUBSTRING_REGEX.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = CHINESE_KEY_SUBSTRING_REGEX.exec(normText)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const slice = charEntries.slice(start, end);
+      if (slice.length === 0) continue;
+
+      // Preserve original characters (including full-width brackets) and normalize mismatched parens
+      const matchedRaw = slice
+        .map((c) => c.ch)
+        .join('')
+        .replace(/^[(（]\s*([A-Ga-g][#b♯♭]?(?:m|min|major|minor)?\s*(?:原調|原调|調|调))\s*[)）]$/, '（$1）')
+        .trim();
+
+      if (!isKeyLabel(matchedRaw)) continue;
+
+      const avgConf = slice.reduce((sum, c) => sum + c.confidence, 0) / slice.length;
+      if (source === 'ocr' && avgConf < minConfidence) continue;
+
+      const bbox = mergeBBoxes(slice.map((c) => c.bbox));
+      const explicitBold = slice.some((c) => c.fontBold);
+      const looksLikeBoldTitle =
+        explicitBold ||
+        (referenceKeyHeight !== undefined &&
+          referenceKeyHeight > 0 &&
+          bbox.height > referenceKeyHeight * 1.25);
+
+      const fontSize = slice.reduce<number | undefined>((acc, c) => pickFontSize(acc, c.fontSize), undefined);
+      const baselineY = slice.find((c) => c.baselineY !== undefined)?.baselineY;
+
+      found.push({
+        id: createTokenId('key'),
+        pageIndex,
+        text: matchedRaw,
+        kind: 'key',
+        bbox,
+        confidence: avgConf,
+        source,
+        enabled: true,
+        fontBold: looksLikeBoldTitle,
+        fontSize,
+        baselineY,
+      });
+    }
+  }
+
+  return found;
+}
+
 export function extractTokensFromSpans(
   spans: RawSpan[],
   pageIndex: number,
-  source: DetectionSource
+  source: DetectionSource,
+  options: ExtractTokensOptions = {}
 ): Token[] {
+  const minConfidence = options.minConfidence ?? 0.35;
   const lines = groupIntoLines(spans);
   const tokens: Token[] = [];
 
@@ -272,6 +430,7 @@ export function extractTokensFromSpans(
       if (!clean) continue;
 
       if (isKeyLabel(clean)) {
+        if (source === 'ocr' && cluster.confidence < minConfidence) continue;
         tokens.push({
           id: createTokenId('key'),
           pageIndex,
@@ -289,6 +448,22 @@ export function extractTokensFromSpans(
         continue;
       }
 
+      // Catch embedded Chinese title key labels such as "唯有耶稣（赞美之泉）（G原调）"
+      // (important for both digital PDFs and mixed OCR spans).
+      if (/[\u4e00-\u9fa5]/.test(clean) && /(?:原調|原调|調|调)/.test(clean)) {
+        const embeddedKeys = extractChineseKeyMatchesFromSpanSequence(
+          [cluster],
+          pageIndex,
+          source,
+          undefined,
+          minConfidence
+        );
+        if (embeddedKeys.length > 0) {
+          tokens.push(...embeddedKeys);
+          continue;
+        }
+      }
+
       if (isChordSymbol(clean)) {
         const norm = normalizeMusicalText(clean);
         const isSingleLetter = /^[A-G]$/.test(norm);
@@ -298,11 +473,16 @@ export function extractTokensFromSpans(
           continue;
         }
 
-        // For OCR: allow lower confidence on real chord lines (so isolated "C"/"F"/"G" aren't dropped!),
-        // but stay strict on isolated single-letter hits outside chord lines.
-        if (source === 'ocr' && isSingleLetter) {
-          const minConf = lineCtx.isChordLine ? 0.3 : 0.72;
-          if (cluster.confidence < minConf) continue;
+        if (source === 'ocr') {
+          if (isSingleLetter) {
+            // Respect the user's confidence roller on chord lines; stay stricter outside chord lines
+            const singleMinConf = lineCtx.isChordLine
+              ? minConfidence
+              : Math.max(minConfidence, Math.min(0.72, minConfidence + 0.25));
+            if (cluster.confidence < singleMinConf) continue;
+          } else if (cluster.confidence < minConfidence) {
+            continue;
+          }
         }
 
         tokens.push({
@@ -328,79 +508,32 @@ export function extractTokensFromSpans(
 
 /**
  * Extract Chinese key labels such as "（G原调）", "（F调）", "F调", or "原调G"
- * from split `chi_sim` OCR spans (which often emit one character per word).
+ * from `chi_sim` OCR spans (handles both split per-character words and merged title phrases).
  */
 export function extractChineseKeyTokensFromSpans(
   spans: RawSpan[],
   pageIndex: number,
-  referenceKeyHeight?: number
+  referenceKeyHeight?: number,
+  options: ExtractTokensOptions = {}
 ): Token[] {
+  // chi_sim often scores mixed Latin+Chinese slightly lower than pure English
+  const effectiveMinConf =
+    options.minConfidence !== undefined
+      ? Math.max(0.05, options.minConfidence - 0.15)
+      : 0.15;
+
   const lines = groupIntoLines(spans);
   const found: Token[] = [];
 
   for (const line of lines) {
-    let i = 0;
-    while (i < line.length) {
-      let best: { end: number; text: string; bbox: BBox; confidence: number } | null = null;
-
-      // Try longest contiguous window first (e.g. ["（", "G", "原", "调", "）"] -> "（G原调）")
-      const maxWin = Math.min(line.length, i + 7);
-      for (let end = maxWin; end > i; end -= 1) {
-        const windowSpans = line.slice(i, end);
-
-        // Ensure adjacent spans sit reasonably close together on the same line
-        let contiguous = true;
-        for (let k = 1; k < windowSpans.length; k += 1) {
-          const prev = windowSpans[k - 1];
-          const curr = windowSpans[k];
-          const gap = curr.bbox.x - (prev.bbox.x + prev.bbox.width);
-          const avgH = (prev.bbox.height + curr.bbox.height) / 2;
-          if (gap > avgH * 1.4 || gap < -avgH * 0.6) {
-            contiguous = false;
-            break;
-          }
-        }
-        if (!contiguous) continue;
-
-        const joined = windowSpans
-          .map((s) => s.text.trim())
-          .join('')
-          // Normalize ASCII parens mismatch sometimes emitted by chi_sim
-          .replace(/^[(（]([A-Ga-g][#b♯♭]?(?:原調|原调|調|调))[)）]$/, '（$1）');
-
-        if (!/[\u4e00-\u9fa5]/.test(joined)) continue;
-        if (!isKeyLabel(joined)) continue;
-
-        const bbox = mergeBBoxes(windowSpans.map((s) => s.bbox));
-        const avgConf =
-          windowSpans.reduce((sum, s) => sum + s.confidence, 0) / windowSpans.length;
-        best = { end, text: joined, bbox, confidence: avgConf };
-        break;
-      }
-
-      if (best) {
-        // Large title key labels (e.g. bold title "（G原调）") default to bold
-        const looksLikeBoldTitle =
-          referenceKeyHeight !== undefined &&
-          referenceKeyHeight > 0 &&
-          best.bbox.height > referenceKeyHeight * 1.35;
-
-        found.push({
-          id: createTokenId('key'),
-          pageIndex,
-          text: best.text,
-          kind: 'key',
-          bbox: best.bbox,
-          confidence: best.confidence,
-          source: 'ocr',
-          enabled: true,
-          fontBold: looksLikeBoldTitle,
-        });
-        i = best.end;
-      } else {
-        i += 1;
-      }
-    }
+    const lineTokens = extractChineseKeyMatchesFromSpanSequence(
+      line,
+      pageIndex,
+      'ocr',
+      referenceKeyHeight,
+      effectiveMinConf
+    );
+    found.push(...lineTokens);
   }
 
   return found;

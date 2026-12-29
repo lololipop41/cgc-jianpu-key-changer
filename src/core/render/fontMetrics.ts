@@ -8,9 +8,14 @@ import type { Token } from '../types';
  */
 const DESCENDER_PATTERN = /[gjpqy()/[\]°ø]/;
 const ACCIDENTAL_OR_DIGIT_PATTERN = /[#b♯♭]/;
+const CJK_OR_FULLWIDTH_PATTERN = /[\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]/;
 
 export function hasDescenderGlyph(text: string): boolean {
   return DESCENDER_PATTERN.test(text);
+}
+
+export function hasCjkOrFullWidthGlyph(text: string): boolean {
+  return CJK_OR_FULLWIDTH_PATTERN.test(text);
 }
 
 export function estimateEmSizeFromToken(token: Pick<Token, 'text' | 'bbox' | 'fontSize'>): number {
@@ -19,6 +24,9 @@ export function estimateEmSizeFromToken(token: Pick<Token, 'text' | 'bbox' | 'fo
   }
 
   const h = token.bbox.height;
+  if (hasCjkOrFullWidthGlyph(token.text)) {
+    return h / 0.94;
+  }
   if (hasDescenderGlyph(token.text)) {
     return h / 0.92;
   }
@@ -48,16 +56,24 @@ export interface UniformFontMetrics {
  * the original uploaded size instead of varying with individual bounding boxes.
  */
 export function computeUniformFontMetrics(tokens: Token[]): UniformFontMetrics {
-  const chordTokens = tokens.filter((t) => t.enabled && t.kind === 'chord');
-  const keyTokens = tokens.filter((t) => t.enabled && t.kind === 'key');
+  const chordTokens = tokens.filter((t) => t.enabled && t.kind === 'chord' && !t.customFontSize);
+  const keyTokens = tokens.filter((t) => t.enabled && t.kind === 'key' && !t.customFontSize);
 
-  const computeForGroup = (group: Token[]): number | null => {
+  const computeForGroup = (group: Token[], excludeCjkIfMixed = false): number | null => {
     if (group.length === 0) return null;
 
     // Prefer auto-detected tokens over manual boxes so a hand-drawn box
     // snaps to the exact same size as existing detected chords/keys.
     const autoOnly = group.filter((t) => t.source !== 'manual');
-    const basis = autoOnly.length > 0 ? autoOnly : group;
+    let basis = autoOnly.length > 0 ? autoOnly : group;
+
+    // Keep large Chinese title keys (e.g. （G原调）) separate from small "1=G" keys
+    if (excludeCjkIfMixed) {
+      const nonCjk = basis.filter((t) => !hasCjkOrFullWidthGlyph(t.text));
+      if (nonCjk.length > 0) {
+        basis = nonCjk;
+      }
+    }
 
     // Prefer exact PDF font sizes when present (most accurate match to original document)
     const pdfSizes = basis
@@ -73,7 +89,7 @@ export function computeUniformFontMetrics(tokens: Token[]): UniformFontMetrics {
 
   return {
     chordFontSize: computeForGroup(chordTokens),
-    keyFontSize: computeForGroup(keyTokens),
+    keyFontSize: computeForGroup(keyTokens, true),
   };
 }
 
@@ -89,28 +105,42 @@ export function resolveTokenFontSize(
   token: Token,
   metrics: UniformFontMetrics
 ): number {
-  const uniform = token.kind === 'key' ? metrics.keyFontSize : metrics.chordFontSize;
+  // User-customized font size always wins
+  if (token.customFontSize && token.fontSize && token.fontSize > 0) {
+    return Math.max(6, token.fontSize);
+  }
+
   const own = estimateEmSizeFromToken(token);
 
-  if (!uniform) return Math.max(8, own);
+  // Free text uses its own box height directly
+  if (token.kind === 'text') {
+    return Math.max(6, own);
+  }
+
+  const uniform = token.kind === 'key' ? metrics.keyFontSize : metrics.chordFontSize;
+  if (!uniform) return Math.max(6, own);
 
   // For exact PDF tokens, allow genuinely distinct intentional sizes (>28% apart)
   if (token.fontSize && token.fontSize > 0) {
     const ratio = token.fontSize / uniform;
     if (ratio < 0.72 || ratio > 1.28) {
-      return Math.max(8, token.fontSize);
+      return Math.max(6, token.fontSize);
     }
   }
 
-  // For manually drawn key labels (like title "（F调）"), honor drawn size if much larger/smaller
-  if (token.source === 'manual' && token.kind === 'key') {
+  // Always preserve title size for Chinese key labels (e.g. "（G原调）") or any key label
+  // (manual or auto-OCR) whose height differs noticeably from the small "1=G" label.
+  if (token.kind === 'key') {
     const ratio = own / uniform;
+    if (hasCjkOrFullWidthGlyph(token.text) && (ratio < 0.78 || ratio > 1.22)) {
+      return Math.max(6, own);
+    }
     if (ratio < 0.75 || ratio > 1.25) {
-      return Math.max(8, own);
+      return Math.max(6, own);
     }
   }
 
-  return Math.max(8, uniform);
+  return Math.max(6, uniform);
 }
 
 /**
@@ -122,6 +152,10 @@ export function resolveTokenBaselineY(token: Token): number {
     return token.baselineY;
   }
 
+  // Chinese / full-width title labels sit roughly vertically centered with small bottom margin
+  if (hasCjkOrFullWidthGlyph(token.text)) {
+    return token.bbox.y + token.bbox.height * 0.84;
+  }
   // OCR / manual box: if box contains descenders, baseline sits above bottom edge
   if (hasDescenderGlyph(token.text)) {
     return token.bbox.y + token.bbox.height * 0.78;

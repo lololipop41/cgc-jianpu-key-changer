@@ -19,6 +19,7 @@ export function TokenListPanel({
 }: TokenListPanelProps) {
   const keyTokens = tokens.filter((t) => t.kind === 'key');
   const chordTokens = tokens.filter((t) => t.kind === 'chord');
+  const textTokens = tokens.filter((t) => t.kind === 'text');
 
   if (tokens.length === 0) {
     return (
@@ -26,13 +27,13 @@ export function TokenListPanel({
         No keys or chords detected on this page yet.
         <br />
         <span className="text-xs text-slate-400">
-          Use <strong className="font-medium text-slate-600">Add box</strong> to click any key label or chord manually.
+          <strong className="font-medium text-slate-600">Double-click</strong> anywhere on the sheet to add a box manually.
         </span>
       </div>
     );
   }
 
-  const renderGroup = (title: string, items: Token[], accent: 'amber' | 'teal') => {
+  const renderGroup = (title: string, items: Token[], accent: 'amber' | 'teal' | 'indigo') => {
     if (items.length === 0) return null;
 
     return (
@@ -68,7 +69,11 @@ export function TokenListPanel({
                 <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${
-                      accent === 'amber' ? 'bg-amber-500' : 'bg-teal-500'
+                      accent === 'amber'
+                        ? 'bg-amber-500'
+                        : accent === 'indigo'
+                        ? 'bg-indigo-500'
+                        : 'bg-teal-500'
                     }`}
                   />
                   <span className="truncate text-slate-600">{token.text}</span>
@@ -111,6 +116,7 @@ export function TokenListPanel({
     <div className="space-y-4">
       {renderGroup('Key signatures', keyTokens, 'amber')}
       {renderGroup('Chord symbols', chordTokens, 'teal')}
+      {renderGroup('Free text', textTokens, 'indigo')}
     </div>
   );
 }

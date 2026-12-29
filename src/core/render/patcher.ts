@@ -80,7 +80,7 @@ export function renderPatchedPage(
     if (!token.enabled) continue;
 
     const { text: newText, changed } = transposeToken(token, transposition);
-    const shouldPatch = changed || options.patchUnchanged;
+    const shouldPatch = changed || Boolean(token.forcePatch) || options.patchUnchanged;
     if (!shouldPatch) continue;
 
     const colors = sourceCtx
@@ -173,6 +173,9 @@ function drawEditorHighlights(
     } else if (token.kind === 'key') {
       ctx.strokeStyle = 'rgba(217, 119, 6, 0.9)';
       ctx.fillStyle = changed ? 'rgba(245, 158, 11, 0.14)' : 'rgba(245, 158, 11, 0.08)';
+    } else if (token.kind === 'text') {
+      ctx.strokeStyle = 'rgba(99, 102, 241, 0.85)';
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.1)';
     } else {
       ctx.strokeStyle = 'rgba(13, 148, 136, 0.8)';
       ctx.fillStyle = changed ? 'rgba(20, 184, 166, 0.12)' : 'rgba(20, 184, 166, 0.05)';

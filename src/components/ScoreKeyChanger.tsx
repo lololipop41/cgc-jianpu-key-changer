@@ -7,7 +7,6 @@ import {
   Loader2,
   Minus,
   Plus,
-  PlusSquare,
   RotateCcw,
   ScanSearch,
   Upload,
@@ -44,6 +43,32 @@ import { PageCanvas } from './PageCanvas';
 import { TokenListPanel } from './TokenListPanel';
 import { UploadDropzone } from './UploadDropzone';
 
+const CONFIDENCE_STORAGE_KEY = 'jianpu-ocr-confidence';
+const DEFAULT_CONFIDENCE = 35;
+
+function clampConfidence(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CONFIDENCE;
+  return Math.max(10, Math.min(95, Math.round(value)));
+}
+
+function loadCachedConfidence(): number {
+  try {
+    const raw = window.localStorage.getItem(CONFIDENCE_STORAGE_KEY);
+    if (raw === null) return DEFAULT_CONFIDENCE;
+    return clampConfidence(Number(raw));
+  } catch {
+    return DEFAULT_CONFIDENCE;
+  }
+}
+
+function saveCachedConfidence(value: number): void {
+  try {
+    window.localStorage.setItem(CONFIDENCE_STORAGE_KEY, String(clampConfidence(value)));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
 export interface ScoreKeyChangerProps {
   /** Optional callback fired whenever pages/tokens finish loading */
   onScoreLoaded?: (meta: { filename: string; pageCount: number; detectedKey: string | null }) => void;
@@ -62,10 +87,16 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
 
   const [showOriginal, setShowOriginal] = useState(false);
   const [showHighlights, setShowHighlights] = useState(true);
-  const [addMode, setAddMode] = useState(false);
   const [includeChineseKeys, setIncludeChineseKeys] = useState(true);
+  const [ocrConfidence, setOcrConfidence] = useState<number>(() => loadCachedConfidence());
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [autoFocusTokenId, setAutoFocusTokenId] = useState<string | null>(null);
+
+  const handleChangeConfidence = useCallback((next: number) => {
+    const clamped = clampConfidence(next);
+    setOcrConfidence(clamped);
+    saveCachedConfidence(clamped);
+  }, []);
 
   const [progress, setProgress] = useState<DetectionProgress | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,12 +125,12 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const activePage = pages[activePageIndex] ?? null;
 
   const handleLoadFile = useCallback(
-    async (file: File, forceOcr = false, chineseOverride?: boolean) => {
+    async (file: File, forceOcr = false, confidenceOverride?: number) => {
       setError(null);
       setBusy(true);
       setSelectedTokenId(null);
-      setAddMode(false);
       setShowOriginal(false);
+      const effectiveConfidence = clampConfidence(confidenceOverride ?? ocrConfidence);
       setProgress({
         stage: 'loading',
         pageIndex: 0,
@@ -111,7 +142,8 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
       try {
         const loaded = await loadScoreFile(file, {
           forceOcr,
-          includeChineseKeys: chineseOverride ?? includeChineseKeys,
+          includeChineseKeys,
+          minConfidence: effectiveConfidence / 100,
           onProgress: (p) => setProgress(p),
         });
         setPages(loaded);
@@ -135,7 +167,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
         setProgress(null);
       }
     },
-    [onScoreLoaded, includeChineseKeys]
+    [onScoreLoaded, includeChineseKeys, ocrConfidence]
   );
 
   const handleLoadSample = useCallback(async () => {
@@ -151,7 +183,6 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
     setSourceKeyOverride(null);
     setSemitones(0);
     setSelectedTokenId(null);
-    setAddMode(false);
     setShowOriginal(false);
     setError(null);
   };
@@ -234,7 +265,6 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
     );
     setSelectedTokenId(id);
     setAutoFocusTokenId(id);
-    setAddMode(false);
   };
 
   const handleExportJpg = async () => {
@@ -295,6 +325,8 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
             onLoadSample={() => void handleLoadSample()}
             includeChineseKeys={includeChineseKeys}
             onToggleChineseKeys={setIncludeChineseKeys}
+            confidence={ocrConfidence}
+            onChangeConfidence={handleChangeConfidence}
             disabled={busy}
             error={error}
           />
@@ -440,22 +472,6 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setAddMode((v) => !v);
-                    setShowOriginal(false);
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium transition ${
-                    addMode
-                      ? 'border-blue-500 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <PlusSquare className="h-3.5 w-3.5" />
-                  {addMode ? 'Click or drag on sheet…' : 'Add box'}
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setShowHighlights((v) => !v)}
                   className={`rounded-lg border px-2.5 py-1 font-medium transition ${
                     showHighlights
@@ -480,34 +496,31 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                 </button>
 
                 {lastFile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !includeChineseKeys;
-                      setIncludeChineseKeys(next);
-                      void handleLoadFile(lastFile, activePage?.method === 'ocr', next);
-                    }}
-                    title="Toggle Chinese OCR (chi_sim) on header strip to auto-detect labels like （G原调） / （F调）"
-                    className={`rounded-lg border px-2.5 py-1 font-medium transition ${
-                      includeChineseKeys
-                        ? 'border-amber-400 bg-amber-50 text-amber-800'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {includeChineseKeys ? '中文 Keys: ON' : '中文 Keys'}
-                  </button>
-                )}
-
-                {lastFile && activePage?.method === 'pdf-text' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadFile(lastFile, true)}
-                    title="Re-scan using OCR (useful if PDF text is outlined as shapes)"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    <ScanSearch className="h-3.5 w-3.5" />
-                    Re-run OCR
-                  </button>
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5">
+                    <span className="text-[11px] font-medium text-slate-500">Conf.</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={95}
+                      step={5}
+                      value={ocrConfidence}
+                      onChange={(e) => handleChangeConfidence(Number(e.target.value))}
+                      aria-label="OCR confidence threshold"
+                      className="h-1.5 w-20 cursor-pointer appearance-none rounded-lg bg-slate-200 accent-blue-600"
+                    />
+                    <span className="w-8 text-right font-mono text-[11px] font-semibold text-slate-700">
+                      {ocrConfidence}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadFile(lastFile, true, ocrConfidence)}
+                      title="Re-scan using the new confidence level (saved in browser)"
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-medium text-blue-700 hover:bg-blue-100"
+                    >
+                      <ScanSearch className="h-3.5 w-3.5" />
+                      Rescan
+                    </button>
+                  </div>
                 )}
 
                 <button
@@ -578,7 +591,6 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                   showOriginal={showOriginal}
                   showHighlights={showHighlights}
                   selectedTokenId={selectedTokenId}
-                  addMode={addMode}
                   autoFocusTokenId={autoFocusTokenId}
                   onSelectToken={setSelectedTokenId}
                   onAddTokenAtBBox={handleAddTokenAtBBox}
@@ -589,7 +601,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
               )}
 
               <p className="text-center text-xs text-slate-500">
-                <strong>Double-click</strong> anywhere on the sheet to add a chord box. Click any box to edit text, drag to move, drag handles to resize, toggle <strong>B</strong> (bold), or press <strong>Delete</strong>.
+                <strong>Double-click</strong> anywhere on the sheet to add a box. Click any box to edit free text, change font size, toggle <strong>B</strong> (bold), drag to move, drag handles to resize, or press <strong>Delete</strong>.
               </p>
             </div>
 

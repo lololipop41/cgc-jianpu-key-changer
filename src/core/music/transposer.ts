@@ -143,14 +143,14 @@ export interface ParsedKeyLabel {
 }
 
 const PREFIX_KEY_PATTERN =
-  /^(?<prefix>(?:[16]\s*=\s*|key\s*[:=]\s*|(?:原調|原调|調|调)\s*[:=]?\s*))(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:\s*(?:major|minor|maj|min|m))?)$/i;
+  /^(?<prefix>(?:[16]\s*=\s*|key\s*[:=]\s*|[(\[【（]?\s*(?:原調|原调|調|调)\s*[:=]?\s*))(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:\s*(?:major|minor|maj|min|m))?\s*[)\]】）]?)$/i;
 
 /**
  * Matches Chinese suffix key labels such as:
  *   "F调", "F調", "Bb调", "E♭调", "(F调)", "（F调）", "（G原调）", "G原调", "[G调]", "【Bb调】", "G(原调)"
  */
 const SUFFIX_KEY_PATTERN =
-  /^(?<leading>[(\[【（]?)(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:m|min|major|minor)?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|原調|原调|調|调))(?<trailing>[)\]】）]?)$/i;
+  /^(?<leading>[(\[【（]?)\s*(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))\s*(?<suffix>(?:m|min|major|minor)?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|原調|原调|調|调))\s*(?<trailing>[)\]】）]?)$/i;
 
 /**
  * Parse a Jianpu key signature label such as:
@@ -167,12 +167,39 @@ export function parseKeyLabel(raw: string): ParsedKeyLabel | null {
 
   const prefixMatch = PREFIX_KEY_PATTERN.exec(normalized);
   if (prefixMatch?.groups) {
-    prefix = prefixMatch.groups.prefix;
-    rawNote = prefixMatch.groups.note;
-    suffix = prefixMatch.groups.suffix;
+    // Preserve full-width brackets if original Chinese prefix key used them (e.g. （原调G）)
+    const isChinesePrefix = /(?:原調|原调|調|调)/.test(trimmed);
+    if (isChinesePrefix) {
+      const chinesePrefixMatch =
+        /^(?<prefix>[(\[【（]?\s*(?:原調|原调|調|调)\s*[:=：＝]?\s*)(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:\s*(?:major|minor|maj|min|m))?\s*[)\]】）]?)$/i.exec(
+          trimmed
+            .replace(/[\uFF21-\uFF3A\uFF41-\uFF5A]/g, (ch) =>
+              String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+            )
+            .replace(/♯/g, '#')
+            .replace(/♭/g, 'b')
+            .replace(/♮/g, '')
+        );
+      if (chinesePrefixMatch?.groups) {
+        prefix = chinesePrefixMatch.groups.prefix;
+        rawNote = chinesePrefixMatch.groups.note;
+        suffix = chinesePrefixMatch.groups.suffix;
+      } else {
+        prefix = prefixMatch.groups.prefix;
+        rawNote = prefixMatch.groups.note;
+        suffix = prefixMatch.groups.suffix;
+      }
+    } else {
+      prefix = prefixMatch.groups.prefix;
+      rawNote = prefixMatch.groups.note;
+      suffix = prefixMatch.groups.suffix;
+    }
   } else {
     // Run suffix pattern on trimmed text to preserve full-width brackets like （ ） and 【 】
     const suffixSource = trimmed
+      .replace(/[\uFF21-\uFF3A\uFF41-\uFF5A]/g, (ch) =>
+        String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+      )
       .replace(/♯/g, '#')
       .replace(/♭/g, 'b')
       .replace(/♮/g, '');
@@ -364,6 +391,9 @@ export function transposeToken(
   token: Pick<Token, 'text' | 'kind'>,
   options: TranspositionOptions
 ): { text: string; changed: boolean } {
+  if (token.kind === 'text') {
+    return { text: token.text, changed: false };
+  }
   if (options.semitones === 0 && options.accidentalStyle === 'auto') {
     return { text: token.text, changed: false };
   }

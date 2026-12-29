@@ -102,4 +102,23 @@ describe('uniform chord font metrics', () => {
     expect(resolveTokenFontSize(tokens[3], metrics)).toBeCloseTo(30, 0);
     expect(resolveTokenFontSize(tokens[4], metrics)).toBeGreaterThan(50);
   });
+
+  it('preserves OCR Chinese title key size independently of small 1=G key labels and honors customFontSize', () => {
+    const tokens: Token[] = [
+      makeToken({ id: 'k1', text: '1=G', kind: 'key', source: 'ocr', bbox: { x: 40, y: 90, width: 44, height: 22 } }),
+      makeToken({ id: 'title', text: '（G原调）', kind: 'key', source: 'ocr', fontBold: true, bbox: { x: 520, y: 20, width: 190, height: 48 } }),
+      makeToken({ id: 'c1', text: 'G', kind: 'chord', source: 'ocr', bbox: { x: 40, y: 130, width: 20, height: 21.6 } }),
+      makeToken({ id: 'c2', text: 'Em', kind: 'chord', source: 'ocr', bbox: { x: 140, y: 130, width: 32, height: 21.6 } }),
+      makeToken({ id: 'c3', text: 'A', kind: 'chord', source: 'ocr', fontSize: 38, customFontSize: true, bbox: { x: 240, y: 130, width: 20, height: 21.6 } }),
+    ];
+
+    const metrics = computeUniformFontMetrics(tokens);
+    // Small 1=G stays ~30.5px (not inflated by the big Chinese title)
+    expect(metrics.keyFontSize).toBeCloseTo(22 / 0.72, 0);
+    // Auto-OCR Chinese title keeps its own ~51px size (48 / 0.94), NOT shrunk to 1=G
+    expect(resolveTokenFontSize(tokens[1], metrics)).toBeCloseTo(48 / 0.94, 0);
+    // User-customized font size always overrides the uniform chord median (30px)
+    expect(metrics.chordFontSize).toBeCloseTo(30, 0);
+    expect(resolveTokenFontSize(tokens[4], metrics)).toBe(38);
+  });
 });

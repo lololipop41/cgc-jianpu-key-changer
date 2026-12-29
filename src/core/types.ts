@@ -1,4 +1,4 @@
-export type TokenKind = 'key' | 'chord';
+export type TokenKind = 'key' | 'chord' | 'text';
 
 export type DetectionSource = 'pdf-text' | 'ocr' | 'manual';
 
@@ -26,8 +26,12 @@ export interface Token {
   /** Optional style hints extracted from PDF or image */
   fontBold?: boolean;
   fontFamily?: string;
-  /** Exact em-size in canvas pixels (available for PDF text tokens) */
+  /** Exact em-size in canvas pixels (available for PDF text tokens or user override) */
   fontSize?: number;
+  /** When true, always honor `fontSize` instead of snapping to the uniform page median */
+  customFontSize?: boolean;
+  /** When true, always erase and redraw even if text did not change on transposition */
+  forcePatch?: boolean;
   /** Exact text baseline Y coordinate in canvas pixels (available for PDF text tokens) */
   baselineY?: number;
 }
@@ -71,4 +75,6 @@ export interface RawSpan {
   fontFamily?: string;
   fontSize?: number;
   baselineY?: number;
+  /** Optional per-character/symbol boxes (from OCR) for exact substring extraction */
+  symbols?: Array<{ text: string; bbox: BBox }>;
 }

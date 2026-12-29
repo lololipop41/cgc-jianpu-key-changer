@@ -105,4 +105,62 @@ describe('lineGrouper span merging & filtering', () => {
       { text: '原调G', kind: 'key', fontBold: false },
     ]);
   });
+
+  it('extracts （G原调） substring from a merged Chinese title phrase using exact symbol boxes when available', () => {
+    const title = '唯有耶稣（赞美之泉）（G原调）';
+    const symbols = Array.from(title).map((ch, idx) => ({
+      text: ch,
+      bbox: { x: 40 + idx * 30, y: 20, width: 28, height: 48 },
+    }));
+    const spans: RawSpan[] = [
+      {
+        text: title,
+        bbox: { x: 40, y: 20, width: title.length * 30, height: 48 },
+        confidence: 0.85,
+        symbols,
+      },
+    ];
+
+    const tokens = extractChineseKeyTokensFromSpans(spans, 0, 24);
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0].text).toBe('（G原调）');
+    expect(tokens[0].kind).toBe('key');
+    expect(tokens[0].fontBold).toBe(true);
+    // "（G原调）" starts at char index 10 -> x = 40 + 10 * 30 = 340
+    expect(tokens[0].bbox.x).toBe(340);
+  });
+
+  it('respects configurable minConfidence threshold for OCR chord detection', () => {
+    const spans: RawSpan[] = [
+      { text: 'G', bbox: { x: 40, y: 100, width: 16, height: 22 }, confidence: 0.25 },
+      { text: 'D/F#', bbox: { x: 120, y: 100, width: 38, height: 24 }, confidence: 0.92 },
+      { text: 'A/C#', bbox: { x: 240, y: 100, width: 38, height: 24 }, confidence: 0.42 },
+      { text: 'A', bbox: { x: 320, y: 100, width: 16, height: 22 }, confidence: 0.95 },
+    ];
+
+    const lowConf = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.2 });
+    expect(lowConf.map((t) => t.text)).toEqual(['G', 'D/F#', 'A/C#', 'A']);
+
+    const defaultConf = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.35 });
+    expect(defaultConf.map((t) => t.text)).toEqual(['D/F#', 'A/C#', 'A']);
+
+    const highConf = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.8 });
+    expect(highConf.map((t) => t.text)).toEqual(['D/F#', 'A']);
+  });
+
+  it('also extracts embedded （G原调） from merged PDF text spans', () => {
+    const spans: RawSpan[] = [
+      {
+        text: '唯有耶稣（赞美之泉）（G原调）',
+        bbox: { x: 60, y: 20, width: 450, height: 48 },
+        confidence: 1,
+        fontBold: true,
+        fontSize: 46,
+      },
+    ];
+    const tokens = extractTokensFromSpans(spans, 0, 'pdf-text');
+    expect(tokens.map((t) => ({ text: t.text, kind: t.kind, fontBold: t.fontBold }))).toEqual([
+      { text: '（G原调）', kind: 'key', fontBold: true },
+    ]);
+  });
 });
