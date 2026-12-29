@@ -21,6 +21,7 @@ describe('key label parsing & transposition', () => {
     expect(parseKeyLabel('１＝Ｃ')).toMatchObject({ prefix: '1=', note: 'C', pitchClass: 0 });
     expect(parseKeyLabel('F调')).toMatchObject({ prefix: '', note: 'F', pitchClass: 5, suffix: '调' });
     expect(parseKeyLabel('（F调）')).toMatchObject({ prefix: '（', note: 'F', pitchClass: 5, suffix: '调）' });
+    expect(parseKeyLabel('（G原调）')).toMatchObject({ prefix: '（', note: 'G', pitchClass: 7, suffix: '原调）' });
     expect(parseKeyLabel('E♭調')).toMatchObject({ prefix: '', note: 'Eb', pitchClass: 3, suffix: '調', unicodeGlyphs: true });
     expect(isKeyLabel('Verse 1')).toBe(false);
     expect(isKeyLabel('Tempo: 80')).toBe(false);
@@ -39,6 +40,7 @@ describe('key label parsing & transposition', () => {
     expect(transposeKeyLabel('F调', { semitones: 2, targetKey: 'G', accidentalStyle: 'auto' })).toBe('G调');
     expect(transposeKeyLabel('（F调）', { semitones: 2, targetKey: 'G', accidentalStyle: 'auto' })).toBe('（G调）');
     expect(transposeKeyLabel('（F调）', { semitones: -2, targetKey: 'Eb', accidentalStyle: 'auto' })).toBe('（Eb调）');
+    expect(transposeKeyLabel('（G原调）', { semitones: 2, targetKey: 'A', accidentalStyle: 'auto' })).toBe('（A原调）');
   });
 
   it('computes shortest signed semitone interval between keys', () => {

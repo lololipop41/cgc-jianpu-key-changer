@@ -147,10 +147,10 @@ const PREFIX_KEY_PATTERN =
 
 /**
  * Matches Chinese suffix key labels such as:
- *   "F调", "F調", "Bb调", "E♭调", "(F调)", "（F调）", "[G调]", "【Bb调】", "G(原调)"
+ *   "F调", "F調", "Bb调", "E♭调", "(F调)", "（F调）", "（G原调）", "G原调", "[G调]", "【Bb调】", "G(原调)"
  */
 const SUFFIX_KEY_PATTERN =
-  /^(?<leading>[(\[【（]?)(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:m|min|major|minor)?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|(?:調|调)))(?<trailing>[)\]】）]?)$/i;
+  /^(?<leading>[(\[【（]?)(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:m|min|major|minor)?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|原調|原调|調|调))(?<trailing>[)\]】）]?)$/i;
 
 /**
  * Parse a Jianpu key signature label such as:

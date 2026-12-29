@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { extractTokensFromSpans } from '../detect/lineGrouper';
+import {
+  extractChineseKeyTokensFromSpans,
+  extractTokensFromSpans,
+} from '../detect/lineGrouper';
 import type { RawSpan } from '../types';
 
 describe('lineGrouper span merging & filtering', () => {
@@ -61,5 +64,45 @@ describe('lineGrouper span merging & filtering', () => {
       { text: 'E', bbox: { x: 300, y: 240, width: 22, height: 24 }, confidence: 0.52 },
     ];
     expect(extractTokensFromSpans(spans, 0, 'ocr').map((t) => t.text)).toEqual(['F']);
+  });
+
+  it('keeps lower-confidence isolated "C"/"F"/"G" on a real chord line while dropping "E" on a Chinese lyric line', () => {
+    const spans: RawSpan[] = [
+      // Chord line: C has lower OCR confidence (0.48), should still be kept!
+      { text: 'G', bbox: { x: 40, y: 100, width: 16, height: 22 }, confidence: 0.94 },
+      { text: 'D/F#', bbox: { x: 120, y: 100, width: 38, height: 24 }, confidence: 0.92 },
+      { text: 'C', bbox: { x: 240, y: 100, width: 16, height: 22 }, confidence: 0.48 },
+      { text: 'Am', bbox: { x: 320, y: 100, width: 26, height: 22 }, confidence: 0.95 },
+      // Lyric line with Chinese characters + misread "E" ("医")
+      { text: '耶稣', bbox: { x: 40, y: 190, width: 42, height: 22 }, confidence: 0.6 },
+      { text: '你能', bbox: { x: 100, y: 190, width: 42, height: 22 }, confidence: 0.6 },
+      { text: 'E', bbox: { x: 260, y: 190, width: 20, height: 22 }, confidence: 0.85 },
+      { text: '治伤', bbox: { x: 300, y: 190, width: 42, height: 22 }, confidence: 0.6 },
+    ];
+    expect(extractTokensFromSpans(spans, 0, 'ocr').map((t) => t.text)).toEqual([
+      'G',
+      'D/F#',
+      'C',
+      'Am',
+    ]);
+  });
+
+  it('merges split chi_sim OCR spans into Chinese title key labels and detects bold title height', () => {
+    const spans: RawSpan[] = [
+      { text: '（', bbox: { x: 400, y: 20, width: 18, height: 42 }, confidence: 0.9 },
+      { text: 'G', bbox: { x: 422, y: 20, width: 22, height: 42 }, confidence: 0.92 },
+      { text: '原', bbox: { x: 446, y: 20, width: 32, height: 42 }, confidence: 0.89 },
+      { text: '调', bbox: { x: 480, y: 20, width: 32, height: 42 }, confidence: 0.91 },
+      { text: '）', bbox: { x: 514, y: 20, width: 18, height: 42 }, confidence: 0.9 },
+      // Subtitle with separate "原调G"
+      { text: '原调', bbox: { x: 180, y: 90, width: 36, height: 22 }, confidence: 0.88 },
+      { text: 'G', bbox: { x: 218, y: 90, width: 14, height: 22 }, confidence: 0.9 },
+    ];
+
+    const tokens = extractChineseKeyTokensFromSpans(spans, 0, 24);
+    expect(tokens.map((t) => ({ text: t.text, kind: t.kind, fontBold: t.fontBold }))).toEqual([
+      { text: '（G原调）', kind: 'key', fontBold: true },
+      { text: '原调G', kind: 'key', fontBold: false },
+    ]);
   });
 });

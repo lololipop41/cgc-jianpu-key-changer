@@ -5,6 +5,8 @@ export interface DetectorContext {
   width: number;
   height: number;
   sourceCanvas: HTMLCanvasElement;
+  /** When true, runs an extra chi_sim pass on the header to auto-detect labels like （G原调） / （F调）. */
+  includeChineseKeys?: boolean;
   onProgress?: (progress: Partial<DetectionProgress>) => void;
 }
 

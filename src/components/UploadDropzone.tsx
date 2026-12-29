@@ -4,6 +4,8 @@ import { useRef, useState } from 'react';
 interface UploadDropzoneProps {
   onFileSelected: (file: File) => void;
   onLoadSample: () => void;
+  includeChineseKeys: boolean;
+  onToggleChineseKeys: (next: boolean) => void;
   disabled?: boolean;
   error?: string | null;
 }
@@ -11,6 +13,8 @@ interface UploadDropzoneProps {
 export function UploadDropzone({
   onFileSelected,
   onLoadSample,
+  includeChineseKeys,
+  onToggleChineseKeys,
   disabled,
   error,
 }: UploadDropzoneProps) {
@@ -96,7 +100,25 @@ export function UploadDropzone({
         )}
       </div>
 
-      <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5 sm:flex-row">
+      <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-slate-300">
+        <input
+          type="checkbox"
+          checked={includeChineseKeys}
+          onChange={(e) => onToggleChineseKeys(e.target.checked)}
+          disabled={disabled}
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+        />
+        <div className="text-xs">
+          <span className="font-semibold text-slate-800">
+            Auto-detect Chinese title keys (<span className="font-mono">F调</span> / <span className="font-mono">G原调</span>)
+          </span>
+          <p className="mt-0.5 text-slate-500">
+            Optional <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">chi_sim</code> OCR pass on the header strip for JPG/PNG uploads. Downloads the Chinese pack (~10 MB) once and caches it in your browser.
+          </p>
+        </div>
+      </label>
+
+      <div className="mt-3 flex flex-col items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5 sm:flex-row">
         <div className="text-sm text-slate-600">
           No sheet handy? Test detection, chords, modulation, and export instantly.
         </div>

@@ -8,6 +8,8 @@ export interface LoadScoreOptions {
   ocrDetector?: PageDetector;
   /** Force OCR even if a PDF contains selectable text */
   forceOcr?: boolean;
+  /** Run an extra Chinese OCR (chi_sim) pass on the header to auto-detect labels like （G原调） / （F调） */
+  includeChineseKeys?: boolean;
   /** Max render DPI scale for PDF pages (default 2.5 -> crisp ~180 DPI) */
   pdfRenderScale?: number;
   /** Limit max canvas edge for very large PDF pages to protect memory */
@@ -173,6 +175,7 @@ async function loadPdfScore(
         width: canvas.width,
         height: canvas.height,
         sourceCanvas: canvas,
+        includeChineseKeys: options.includeChineseKeys,
         onProgress: (info) => {
           options.onProgress?.({
             stage: 'ocr',
@@ -228,6 +231,7 @@ async function loadImageScore(
     width: canvas.width,
     height: canvas.height,
     sourceCanvas: canvas,
+    includeChineseKeys: options.includeChineseKeys,
     onProgress: (info) => {
       options.onProgress?.({
         stage: 'ocr',

@@ -41,7 +41,6 @@ import type {
   TranspositionOptions,
 } from '../core/types';
 import { PageCanvas } from './PageCanvas';
-import { TokenEditorPopover } from './TokenEditorPopover';
 import { TokenListPanel } from './TokenListPanel';
 import { UploadDropzone } from './UploadDropzone';
 
@@ -64,7 +63,9 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const [showOriginal, setShowOriginal] = useState(false);
   const [showHighlights, setShowHighlights] = useState(true);
   const [addMode, setAddMode] = useState(false);
+  const [includeChineseKeys, setIncludeChineseKeys] = useState(true);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
+  const [autoFocusTokenId, setAutoFocusTokenId] = useState<string | null>(null);
 
   const [progress, setProgress] = useState<DetectionProgress | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,13 +92,9 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   );
 
   const activePage = pages[activePageIndex] ?? null;
-  const selectedToken = useMemo(
-    () => activePage?.tokens.find((t) => t.id === selectedTokenId) ?? null,
-    [activePage, selectedTokenId]
-  );
 
   const handleLoadFile = useCallback(
-    async (file: File, forceOcr = false) => {
+    async (file: File, forceOcr = false, chineseOverride?: boolean) => {
       setError(null);
       setBusy(true);
       setSelectedTokenId(null);
@@ -114,6 +111,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
       try {
         const loaded = await loadScoreFile(file, {
           forceOcr,
+          includeChineseKeys: chineseOverride ?? includeChineseKeys,
           onProgress: (p) => setProgress(p),
         });
         setPages(loaded);
@@ -137,7 +135,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
         setProgress(null);
       }
     },
-    [onScoreLoaded]
+    [onScoreLoaded, includeChineseKeys]
   );
 
   const handleLoadSample = useCallback(async () => {
@@ -235,6 +233,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
       )
     );
     setSelectedTokenId(id);
+    setAutoFocusTokenId(id);
     setAddMode(false);
   };
 
@@ -294,6 +293,8 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
           <UploadDropzone
             onFileSelected={(file) => void handleLoadFile(file)}
             onLoadSample={() => void handleLoadSample()}
+            includeChineseKeys={includeChineseKeys}
+            onToggleChineseKeys={setIncludeChineseKeys}
             disabled={busy}
             error={error}
           />
@@ -478,6 +479,25 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                   {showOriginal ? 'Viewing Original' : 'Compare Original'}
                 </button>
 
+                {lastFile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !includeChineseKeys;
+                      setIncludeChineseKeys(next);
+                      void handleLoadFile(lastFile, activePage?.method === 'ocr', next);
+                    }}
+                    title="Toggle Chinese OCR (chi_sim) on header strip to auto-detect labels like （G原调） / （F调）"
+                    className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                      includeChineseKeys
+                        ? 'border-amber-400 bg-amber-50 text-amber-800'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {includeChineseKeys ? '中文 Keys: ON' : '中文 Keys'}
+                  </button>
+                )}
+
                 {lastFile && activePage?.method === 'pdf-text' && (
                   <button
                     type="button"
@@ -559,28 +579,22 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                   showHighlights={showHighlights}
                   selectedTokenId={selectedTokenId}
                   addMode={addMode}
+                  autoFocusTokenId={autoFocusTokenId}
                   onSelectToken={setSelectedTokenId}
                   onAddTokenAtBBox={handleAddTokenAtBBox}
+                  onUpdateToken={handleUpdateToken}
+                  onDeleteToken={handleDeleteToken}
+                  onAutoFocusHandled={() => setAutoFocusTokenId(null)}
                 />
               )}
 
               <p className="text-center text-xs text-slate-500">
-                Click any highlighted box on the sheet to fix misread text, remove false positives, or nudge alignment. Export always downloads at full original resolution without boxes.
+                <strong>Double-click</strong> anywhere on the sheet to add a chord box. Click any box to edit text, drag to move, drag handles to resize, toggle <strong>B</strong> (bold), or press <strong>Delete</strong>.
               </p>
             </div>
 
-            {/* Right Sidebar: Selected Token Editor + Detected List */}
+            {/* Right Sidebar: Detected Token Overview */}
             <aside className="space-y-4">
-              {selectedToken && (
-                <TokenEditorPopover
-                  token={selectedToken}
-                  transposition={transposition}
-                  onUpdate={handleUpdateToken}
-                  onDelete={handleDeleteToken}
-                  onClose={() => setSelectedTokenId(null)}
-                />
-              )}
-
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900">

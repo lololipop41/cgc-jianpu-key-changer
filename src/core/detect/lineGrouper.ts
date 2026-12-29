@@ -217,29 +217,41 @@ function splitWhitespaceIfNeeded(span: RawSpan): RawSpan[] {
 }
 
 /**
- * Determine whether a line looks like lyric prose rather than a chord line.
- * Helps avoid falsely flagging words like "A" or "Am" inside lyrics.
+ * Classify a line's context to distinguish chord lines from lyric/prose lines.
  */
-function isLikelyLyricLine(clusters: RawSpan[]): boolean {
-  if (clusters.length < 3) return false;
-
-  let nonMusicalWords = 0;
+function analyzeLineContext(clusters: RawSpan[]): {
+  chordCount: number;
+  nonChordCount: number;
+  isChordLine: boolean;
+  isLyricLine: boolean;
+} {
+  let nonChordCount = 0;
   let chordCount = 0;
+  let hasKeyLabel = false;
 
   for (const c of clusters) {
     const norm = normalizeMusicalText(c.text);
-    if (isKeyLabel(norm)) return false;
+    if (!norm) continue;
+    if (isKeyLabel(norm)) {
+      hasKeyLabel = true;
+      continue;
+    }
     if (/^[1-7b#().\-_/|]+$/.test(norm)) continue; // Jianpu melody digits
     if (isChordSymbol(norm)) {
       chordCount += 1;
       continue;
     }
-    if (/[a-z]{2,}/.test(norm)) {
-      nonMusicalWords += 1;
+    if (/[a-z]{2,}|[\u4e00-\u9fa5]/.test(norm)) {
+      nonChordCount += 1;
+    } else if (norm.length >= 2) {
+      nonChordCount += 1;
     }
   }
 
-  return nonMusicalWords >= 2 && nonMusicalWords > chordCount;
+  const isChordLine = !hasKeyLabel && chordCount >= 2 && chordCount >= nonChordCount;
+  const isLyricLine = !hasKeyLabel && nonChordCount >= 2 && nonChordCount > chordCount;
+
+  return { chordCount, nonChordCount, isChordLine, isLyricLine };
 }
 
 export function extractTokensFromSpans(
@@ -253,7 +265,7 @@ export function extractTokensFromSpans(
   for (const line of lines) {
     const rawMerged = mergeAdjacentClusters(line).flatMap(splitWhitespaceIfNeeded);
     const clusters = combineKeyPairs(rawMerged);
-    const lyricLine = isLikelyLyricLine(clusters);
+    const lineCtx = analyzeLineContext(clusters);
 
     for (const cluster of clusters) {
       const clean = cluster.text.trim();
@@ -279,13 +291,18 @@ export function extractTokensFromSpans(
 
       if (isChordSymbol(clean)) {
         const norm = normalizeMusicalText(clean);
-        // On prose lyric lines, skip ambiguous single-letter "A" / "Am" words
-        if (lyricLine && (norm === 'A' || norm === 'Am')) {
+        const isSingleLetter = /^[A-G]$/.test(norm);
+
+        // On lyric/prose lines, skip ambiguous single-letter hits (e.g. "A", or Chinese "医" misread as "E")
+        if (lineCtx.isLyricLine && (isSingleLetter || norm === 'Am')) {
           continue;
         }
-        // Skip low-confidence single-letter OCR hits (often Chinese glyphs like "医" misread as "E")
-        if (source === 'ocr' && /^[A-G]$/.test(norm) && cluster.confidence < 0.72) {
-          continue;
+
+        // For OCR: allow lower confidence on real chord lines (so isolated "C"/"F"/"G" aren't dropped!),
+        // but stay strict on isolated single-letter hits outside chord lines.
+        if (source === 'ocr' && isSingleLetter) {
+          const minConf = lineCtx.isChordLine ? 0.3 : 0.72;
+          if (cluster.confidence < minConf) continue;
         }
 
         tokens.push({
@@ -307,4 +324,84 @@ export function extractTokensFromSpans(
   }
 
   return tokens;
+}
+
+/**
+ * Extract Chinese key labels such as "（G原调）", "（F调）", "F调", or "原调G"
+ * from split `chi_sim` OCR spans (which often emit one character per word).
+ */
+export function extractChineseKeyTokensFromSpans(
+  spans: RawSpan[],
+  pageIndex: number,
+  referenceKeyHeight?: number
+): Token[] {
+  const lines = groupIntoLines(spans);
+  const found: Token[] = [];
+
+  for (const line of lines) {
+    let i = 0;
+    while (i < line.length) {
+      let best: { end: number; text: string; bbox: BBox; confidence: number } | null = null;
+
+      // Try longest contiguous window first (e.g. ["（", "G", "原", "调", "）"] -> "（G原调）")
+      const maxWin = Math.min(line.length, i + 7);
+      for (let end = maxWin; end > i; end -= 1) {
+        const windowSpans = line.slice(i, end);
+
+        // Ensure adjacent spans sit reasonably close together on the same line
+        let contiguous = true;
+        for (let k = 1; k < windowSpans.length; k += 1) {
+          const prev = windowSpans[k - 1];
+          const curr = windowSpans[k];
+          const gap = curr.bbox.x - (prev.bbox.x + prev.bbox.width);
+          const avgH = (prev.bbox.height + curr.bbox.height) / 2;
+          if (gap > avgH * 1.4 || gap < -avgH * 0.6) {
+            contiguous = false;
+            break;
+          }
+        }
+        if (!contiguous) continue;
+
+        const joined = windowSpans
+          .map((s) => s.text.trim())
+          .join('')
+          // Normalize ASCII parens mismatch sometimes emitted by chi_sim
+          .replace(/^[(（]([A-Ga-g][#b♯♭]?(?:原調|原调|調|调))[)）]$/, '（$1）');
+
+        if (!/[\u4e00-\u9fa5]/.test(joined)) continue;
+        if (!isKeyLabel(joined)) continue;
+
+        const bbox = mergeBBoxes(windowSpans.map((s) => s.bbox));
+        const avgConf =
+          windowSpans.reduce((sum, s) => sum + s.confidence, 0) / windowSpans.length;
+        best = { end, text: joined, bbox, confidence: avgConf };
+        break;
+      }
+
+      if (best) {
+        // Large title key labels (e.g. bold title "（G原调）") default to bold
+        const looksLikeBoldTitle =
+          referenceKeyHeight !== undefined &&
+          referenceKeyHeight > 0 &&
+          best.bbox.height > referenceKeyHeight * 1.35;
+
+        found.push({
+          id: createTokenId('key'),
+          pageIndex,
+          text: best.text,
+          kind: 'key',
+          bbox: best.bbox,
+          confidence: best.confidence,
+          source: 'ocr',
+          enabled: true,
+          fontBold: looksLikeBoldTitle,
+        });
+        i = best.end;
+      } else {
+        i += 1;
+      }
+    }
+  }
+
+  return found;
 }
