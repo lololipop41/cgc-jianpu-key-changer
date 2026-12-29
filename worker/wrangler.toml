@@ -1,0 +1,10 @@
+name = "jianpu-ocr-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Restrict browser requests to your deployed site (add comma-separated origins if needed).
+# localhost origins are automatically allowed for local development.
+ALLOWED_ORIGINS = "https://lololipop41.github.io"
+# Optional override if Google releases a newer Flash model name
+GEMINI_MODEL = "gemini-2.5-flash"

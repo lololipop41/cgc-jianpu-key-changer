@@ -44,7 +44,11 @@ import { TokenListPanel } from './TokenListPanel';
 import { UploadDropzone } from './UploadDropzone';
 
 const CONFIDENCE_STORAGE_KEY = 'jianpu-ocr-confidence';
+const PROXY_URL_STORAGE_KEY = 'jianpu-ocr-proxy-url';
 const DEFAULT_CONFIDENCE = 35;
+const DEFAULT_PROXY_URL = 'https://jianpu-ocr-proxy.jianpuocr.workers.dev';
+const ENV_PROXY_URL =
+  (import.meta.env.VITE_OCR_PROXY_URL as string | undefined)?.trim() || DEFAULT_PROXY_URL;
 
 function clampConfidence(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_CONFIDENCE;
@@ -69,6 +73,29 @@ function saveCachedConfidence(value: number): void {
   }
 }
 
+function loadCachedProxyUrl(): string {
+  try {
+    const raw = window.localStorage.getItem(PROXY_URL_STORAGE_KEY);
+    if (raw !== null) return raw.trim();
+  } catch {
+    // Ignore storage errors
+  }
+  return ENV_PROXY_URL;
+}
+
+function saveCachedProxyUrl(url: string): void {
+  try {
+    const trimmed = url.trim();
+    if (trimmed) {
+      window.localStorage.setItem(PROXY_URL_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(PROXY_URL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export interface ScoreKeyChangerProps {
   /** Optional callback fired whenever pages/tokens finish loading */
   onScoreLoaded?: (meta: { filename: string; pageCount: number; detectedKey: string | null }) => void;
@@ -89,6 +116,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const [showHighlights, setShowHighlights] = useState(true);
   const [includeChineseKeys, setIncludeChineseKeys] = useState(true);
   const [ocrConfidence, setOcrConfidence] = useState<number>(() => loadCachedConfidence());
+  const [proxyUrl, setProxyUrl] = useState<string>(() => loadCachedProxyUrl());
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [autoFocusTokenId, setAutoFocusTokenId] = useState<string | null>(null);
 
@@ -96,6 +124,11 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
     const clamped = clampConfidence(next);
     setOcrConfidence(clamped);
     saveCachedConfidence(clamped);
+  }, []);
+
+  const handleChangeProxyUrl = useCallback((next: string) => {
+    setProxyUrl(next);
+    saveCachedProxyUrl(next);
   }, []);
 
   const [progress, setProgress] = useState<DetectionProgress | null>(null);
@@ -144,6 +177,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
           forceOcr,
           includeChineseKeys,
           minConfidence: effectiveConfidence / 100,
+          proxyUrl: proxyUrl.trim() || undefined,
           onProgress: (p) => setProgress(p),
         });
         setPages(loaded);
@@ -167,7 +201,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
         setProgress(null);
       }
     },
-    [onScoreLoaded, includeChineseKeys, ocrConfidence]
+    [onScoreLoaded, includeChineseKeys, ocrConfidence, proxyUrl]
   );
 
   const handleLoadSample = useCallback(async () => {
@@ -327,6 +361,8 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
             onToggleChineseKeys={setIncludeChineseKeys}
             confidence={ocrConfidence}
             onChangeConfidence={handleChangeConfidence}
+            proxyUrl={proxyUrl}
+            onChangeProxyUrl={handleChangeProxyUrl}
             disabled={busy}
             error={error}
           />
@@ -461,7 +497,8 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                   {filename}
                 </span>
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                  {activePage?.method === 'pdf-text' ? 'PDF text mode' : 'OCR mode'}
+                  {activePage?.detectorLabel ??
+                    (activePage?.method === 'pdf-text' ? 'PDF text mode' : 'OCR mode')}
                 </span>
                 <span className="text-slate-400">·</span>
                 <span className="text-slate-500">

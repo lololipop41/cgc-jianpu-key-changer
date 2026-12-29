@@ -45,6 +45,8 @@ export interface NormalizedPage {
   /** Untouched full-resolution source bitmap for preview & export */
   sourceCanvas: HTMLCanvasElement;
   method: 'pdf-text' | 'ocr';
+  /** Optional human-readable engine label (e.g. "Vision + Gemini", "Tesseract") */
+  detectorLabel?: string;
   tokens: Token[];
   /** Scale used when rendering a PDF page to canvas (px per PDF pt) */
   pdfScale?: number;

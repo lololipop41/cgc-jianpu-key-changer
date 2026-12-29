@@ -1,4 +1,4 @@
-import { FileMusic, FileText, Image as ImageIcon, SlidersHorizontal, Sparkles, Upload } from 'lucide-react';
+import { ChevronDown, Cloud, FileMusic, FileText, Image as ImageIcon, SlidersHorizontal, Sparkles, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 interface UploadDropzoneProps {
@@ -8,6 +8,8 @@ interface UploadDropzoneProps {
   onToggleChineseKeys: (next: boolean) => void;
   confidence: number;
   onChangeConfidence: (next: number) => void;
+  proxyUrl: string;
+  onChangeProxyUrl: (next: string) => void;
   disabled?: boolean;
   error?: string | null;
 }
@@ -19,11 +21,14 @@ export function UploadDropzone({
   onToggleChineseKeys,
   confidence,
   onChangeConfidence,
+  proxyUrl,
+  onChangeProxyUrl,
   disabled,
   error,
 }: UploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [showProxySettings, setShowProxySettings] = useState(false);
 
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0];
@@ -147,6 +152,44 @@ export function UploadDropzone({
           </p>
         </div>
       </label>
+
+      <div className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-left">
+        <button
+          type="button"
+          onClick={() => setShowProxySettings((v) => !v)}
+          className="flex w-full items-center justify-between text-xs font-semibold text-slate-700 hover:text-slate-900"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Cloud className={`h-3.5 w-3.5 ${proxyUrl.trim() ? 'text-blue-600' : 'text-slate-400'}`} />
+            Cloud OCR Proxy (optional)
+            {proxyUrl.trim() && (
+              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700">
+                Vision + Gemini enabled
+              </span>
+            )}
+          </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-slate-400 transition-transform ${showProxySettings ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showProxySettings && (
+          <div className="mt-2.5 space-y-1.5">
+            <input
+              type="url"
+              value={proxyUrl}
+              onChange={(e) => onChangeProxyUrl(e.target.value)}
+              disabled={disabled}
+              placeholder="https://jianpu-ocr-proxy.<you>.workers.dev"
+              aria-label="Cloudflare Worker OCR proxy URL"
+              className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-50"
+            />
+            <p className="text-[11px] text-slate-500">
+              Uses <strong>Cloud Vision</strong> for chords/titles + <strong>Gemini Flash</strong> for floating <span className="font-mono">♭</span> key signatures. Leave blank or if offline to fall back automatically to browser Tesseract.
+            </p>
+          </div>
+        )}
+      </div>
 
       <div className="mt-3 flex flex-col items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5 sm:flex-row">
         <div className="text-sm text-slate-600">

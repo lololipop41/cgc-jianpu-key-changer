@@ -1,10 +1,10 @@
 import type { DetectionProgress, NormalizedPage, Token } from '../types';
-import { defaultOcrDetector } from './imageOcr';
+import { defaultHybridDetector } from './hybridDetector';
 import { extractPdfPageTokens, pdfjsLib } from './pdfText';
 import type { PageDetector } from './types';
 
 export interface LoadScoreOptions {
-  /** Override the OCR detector (e.g. swap in Google Cloud Vision API later) */
+  /** Override the OCR detector (defaults to HybridOcrDetector: Vision + Gemini + Tesseract fallback) */
   ocrDetector?: PageDetector;
   /** Force OCR even if a PDF contains selectable text */
   forceOcr?: boolean;
@@ -12,6 +12,8 @@ export interface LoadScoreOptions {
   includeChineseKeys?: boolean;
   /** Minimum OCR confidence threshold in range 0..1 (default 0.35) */
   minConfidence?: number;
+  /** Optional Cloudflare Worker proxy URL for Cloud Vision + Gemini Flash hybrid detection */
+  proxyUrl?: string;
   /** Max render DPI scale for PDF pages (default 2.5 -> crisp ~180 DPI) */
   pdfRenderScale?: number;
   /** Limit max canvas edge for very large PDF pages to protect memory */
@@ -98,7 +100,7 @@ async function loadPdfScore(
   file: File,
   options: LoadScoreOptions
 ): Promise<NormalizedPage[]> {
-  const ocrDetector = options.ocrDetector ?? defaultOcrDetector;
+  const ocrDetector = options.ocrDetector ?? defaultHybridDetector;
   const baseScale = options.pdfRenderScale ?? 2.5;
   const maxEdge = options.maxPdfCanvasEdge ?? 3200;
 
@@ -150,6 +152,7 @@ async function loadPdfScore(
 
     let tokens: Token[] = [];
     let method: 'pdf-text' | 'ocr' = 'pdf-text';
+    let detectorLabel: string | undefined;
 
     if (!options.forceOcr) {
       options.onProgress?.({
@@ -162,6 +165,7 @@ async function loadPdfScore(
 
       const extracted = await extractPdfPageTokens(page, pageIndex, viewport);
       tokens = extracted.tokens;
+      detectorLabel = 'PDF text mode';
 
       // Automatic fallback: scanned/image-only PDF pages have no selectable text
       if (extracted.textItemCount < 3 || tokens.length === 0) {
@@ -179,6 +183,10 @@ async function loadPdfScore(
         sourceCanvas: canvas,
         includeChineseKeys: options.includeChineseKeys,
         minConfidence: options.minConfidence,
+        proxyUrl: options.proxyUrl,
+        onEngineUsed: (label) => {
+          detectorLabel = label;
+        },
         onProgress: (info) => {
           options.onProgress?.({
             stage: 'ocr',
@@ -197,6 +205,7 @@ async function loadPdfScore(
       height: canvas.height,
       sourceCanvas: canvas,
       method,
+      detectorLabel,
       tokens,
       pdfScale: renderScale,
     });
@@ -217,7 +226,7 @@ async function loadImageScore(
   file: File,
   options: LoadScoreOptions
 ): Promise<NormalizedPage[]> {
-  const ocrDetector = options.ocrDetector ?? defaultOcrDetector;
+  const ocrDetector = options.ocrDetector ?? defaultHybridDetector;
 
   options.onProgress?.({
     stage: 'loading',
@@ -228,6 +237,7 @@ async function loadImageScore(
   });
 
   const canvas = await loadImageToCanvas(file);
+  let detectorLabel: string | undefined;
 
   const tokens = await ocrDetector.detect({
     pageIndex: 0,
@@ -236,6 +246,10 @@ async function loadImageScore(
     sourceCanvas: canvas,
     includeChineseKeys: options.includeChineseKeys,
     minConfidence: options.minConfidence,
+    proxyUrl: options.proxyUrl,
+    onEngineUsed: (label) => {
+      detectorLabel = label;
+    },
     onProgress: (info) => {
       options.onProgress?.({
         stage: 'ocr',
@@ -262,6 +276,7 @@ async function loadImageScore(
       height: canvas.height,
       sourceCanvas: canvas,
       method: 'ocr',
+      detectorLabel,
       tokens,
     },
   ];

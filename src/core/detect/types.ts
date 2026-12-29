@@ -9,7 +9,11 @@ export interface DetectorContext {
   includeChineseKeys?: boolean;
   /** Minimum OCR confidence threshold in range 0..1 (default 0.35). */
   minConfidence?: number;
+  /** Optional Cloudflare Worker proxy URL for hybrid Cloud Vision + Gemini Flash detection. */
+  proxyUrl?: string;
   onProgress?: (progress: Partial<DetectionProgress>) => void;
+  /** Optional callback reporting which engine(s) produced the final tokens. */
+  onEngineUsed?: (label: string) => void;
 }
 
 /**
