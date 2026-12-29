@@ -26,6 +26,10 @@ export interface Token {
   /** Optional style hints extracted from PDF or image */
   fontBold?: boolean;
   fontFamily?: string;
+  /** Exact em-size in canvas pixels (available for PDF text tokens) */
+  fontSize?: number;
+  /** Exact text baseline Y coordinate in canvas pixels (available for PDF text tokens) */
+  baselineY?: number;
 }
 
 export interface NormalizedPage {
@@ -65,4 +69,6 @@ export interface RawSpan {
   confidence: number;
   fontBold?: boolean;
   fontFamily?: string;
+  fontSize?: number;
+  baselineY?: number;
 }

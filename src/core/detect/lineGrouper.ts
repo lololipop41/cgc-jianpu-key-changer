@@ -75,6 +75,16 @@ function groupIntoLines(spans: RawSpan[]): RawSpan[][] {
   return lines;
 }
 
+function pickFontSize(a?: number, b?: number): number | undefined {
+  if (a !== undefined && b !== undefined) return Math.max(a, b);
+  return a ?? b;
+}
+
+function pickBaselineY(a?: number, b?: number): number | undefined {
+  if (a !== undefined && b !== undefined) return (a + b) / 2;
+  return a ?? b;
+}
+
 /**
  * Merge adjacent spans that belong to the same unspaced cluster
  * (e.g. PDF splits "1=Eb" into ["1", "=", "Eb"] or "F#m7" into ["F", "#", "m7"]).
@@ -110,6 +120,8 @@ function mergeAdjacentClusters(line: RawSpan[]): RawSpan[] {
         confidence: Math.min(current.confidence, next.confidence),
         fontBold: current.fontBold || next.fontBold,
         fontFamily: current.fontFamily || next.fontFamily,
+        fontSize: pickFontSize(current.fontSize, next.fontSize),
+        baselineY: pickBaselineY(current.baselineY, next.baselineY),
       };
     } else {
       merged.push(current);
@@ -148,6 +160,8 @@ function combineKeyPairs(clusters: RawSpan[]): RawSpan[] {
           confidence: Math.min(curr.confidence, next.confidence),
           fontBold: curr.fontBold || next.fontBold,
           fontFamily: curr.fontFamily || next.fontFamily,
+          fontSize: pickFontSize(curr.fontSize, next.fontSize),
+          baselineY: pickBaselineY(curr.baselineY, next.baselineY),
         });
         i += 2;
         continue;
@@ -192,6 +206,8 @@ function splitWhitespaceIfNeeded(span: RawSpan): RawSpan[] {
         confidence: span.confidence,
         fontBold: span.fontBold,
         fontFamily: span.fontFamily,
+        fontSize: span.fontSize,
+        baselineY: span.baselineY,
       });
     }
     cursor += part.length;
@@ -255,6 +271,8 @@ export function extractTokensFromSpans(
           enabled: true,
           fontBold: cluster.fontBold,
           fontFamily: cluster.fontFamily,
+          fontSize: cluster.fontSize,
+          baselineY: cluster.baselineY,
         });
         continue;
       }
@@ -281,6 +299,8 @@ export function extractTokensFromSpans(
           enabled: true,
           fontBold: cluster.fontBold,
           fontFamily: cluster.fontFamily,
+          fontSize: cluster.fontSize,
+          baselineY: cluster.baselineY,
         });
       }
     }

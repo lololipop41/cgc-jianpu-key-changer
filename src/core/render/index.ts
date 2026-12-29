@@ -1,3 +1,11 @@
+export {
+  computeUniformFontMetrics,
+  estimateEmSizeFromToken,
+  hasDescenderGlyph,
+  resolveTokenBaselineY,
+  resolveTokenFontSize,
+} from './fontMetrics';
+export type { UniformFontMetrics } from './fontMetrics';
 export { samplePatchColors } from './sampler';
 export type { PatchColors } from './sampler';
 export { createFullResPatchedCanvas, renderPatchedPage } from './patcher';

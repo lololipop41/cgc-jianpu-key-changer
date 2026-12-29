@@ -1,5 +1,10 @@
 import { transposeToken } from '../music';
 import type { NormalizedPage, Token, TranspositionOptions } from '../types';
+import {
+  computeUniformFontMetrics,
+  resolveTokenBaselineY,
+  resolveTokenFontSize,
+} from './fontMetrics';
 import { samplePatchColors } from './sampler';
 
 export interface RenderPatchOptions {
@@ -17,6 +22,28 @@ export interface RenderPatchOptions {
 
 const DEFAULT_FONT =
   '"Inter", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+
+/**
+ * Find the distance from `token.bbox.x` to the next enabled token on the same line,
+ * so expanded replacement chords never paint over a neighboring chord.
+ */
+function findMaxWidthBeforeNeighbor(token: Token, allTokens: Token[]): number {
+  const cy = token.bbox.y + token.bbox.height / 2;
+  let nearestX = Infinity;
+
+  for (const other of allTokens) {
+    if (other.id === token.id || !other.enabled) continue;
+    const otherCy = other.bbox.y + other.bbox.height / 2;
+    const maxH = Math.max(token.bbox.height, other.bbox.height);
+    if (Math.abs(otherCy - cy) <= maxH * 0.65 && other.bbox.x > token.bbox.x + token.bbox.width * 0.5) {
+      if (other.bbox.x < nearestX) nearestX = other.bbox.x;
+    }
+  }
+
+  if (!Number.isFinite(nearestX)) return Infinity;
+  const gapMargin = Math.max(4, token.bbox.height * 0.25);
+  return Math.max(token.bbox.width, nearestX - token.bbox.x - gapMargin);
+}
 
 /**
  * Draw a transposed version of `page` onto `targetCanvas`.
@@ -45,6 +72,10 @@ export function renderPatchedPage(
   // Sample colors directly from the untouched source canvas at full resolution
   const sourceCtx = page.sourceCanvas.getContext('2d', { willReadFrequently: true });
 
+  // Compute uniform chord & key font sizes once per page so every chord
+  // keeps the exact original uploaded size instead of shrinking unevenly.
+  const fontMetrics = computeUniformFontMetrics(page.tokens);
+
   for (const token of page.tokens) {
     if (!token.enabled) continue;
 
@@ -57,7 +88,7 @@ export function renderPatchedPage(
       : { background: '#ffffff', foreground: '#111827' };
 
     const padX = Math.max(2, token.bbox.height * 0.14);
-    const padY = Math.max(1, token.bbox.height * 0.08);
+    const padY = Math.max(1, token.bbox.height * 0.1);
 
     const bx = (token.bbox.x - padX) * scale;
     const by = (token.bbox.y - padY) * scale;
@@ -68,35 +99,39 @@ export function renderPatchedPage(
     ctx.fillStyle = colors.background;
     ctx.fillRect(bx, by, bw, bh);
 
-    // 2. Render updated text, shrinking slightly if replacement is wider than available slot
+    // 2. Keep uniform original font size; only shrink if it would actually collide
+    //    with the next token on the same horizontal line.
     const fontWeight = token.fontBold || token.kind === 'key' ? '700' : '600';
     const family = options.fontFamily || DEFAULT_FONT;
-    let fontSize = Math.max(8, token.bbox.height * 0.88 * scale);
+    let fontSize = resolveTokenFontSize(token, fontMetrics) * scale;
 
     ctx.font = `${fontWeight} ${fontSize}px ${family}`;
     const measured = ctx.measureText(newText).width;
+    const maxWidthBeforeNeighbor = findMaxWidthBeforeNeighbor(token, page.tokens) * scale;
 
-    // Allow modest expansion (~22%) for chords like C -> F#m7 before scaling down
-    const maxAllowedWidth = Math.max(token.bbox.width * 1.22, token.bbox.width + token.bbox.height * 0.8) * scale;
-    if (measured > maxAllowedWidth && measured > 0) {
-      const shrink = Math.max(0.68, maxAllowedWidth / measured);
+    if (measured > maxWidthBeforeNeighbor && measured > 0) {
+      const shrink = Math.max(0.7, maxWidthBeforeNeighbor / measured);
       fontSize *= shrink;
       ctx.font = `${fontWeight} ${fontSize}px ${family}`;
     }
 
-    // If new text is wider than the erased box, expand fill smoothly slightly on the right
+    // Expand erase patch smoothly to the right only when needed for wider text
+    // (never overwriting the neighboring token).
     const finalWidth = ctx.measureText(newText).width;
-    const eraseWidth = Math.max(bw, finalWidth + padX * scale);
-    if (eraseWidth > bw) {
+    const desiredEraseWidth = Math.max(bw, finalWidth + padX * scale);
+    const cappedEraseWidth = Number.isFinite(maxWidthBeforeNeighbor)
+      ? Math.min(desiredEraseWidth, maxWidthBeforeNeighbor + padX * scale)
+      : desiredEraseWidth;
+    if (cappedEraseWidth > bw) {
       ctx.fillStyle = colors.background;
-      ctx.fillRect(bx, by, eraseWidth, bh);
+      ctx.fillRect(bx, by, cappedEraseWidth, bh);
     }
 
     ctx.fillStyle = colors.foreground;
-    ctx.textBaseline = 'middle';
+    ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     const drawX = token.bbox.x * scale;
-    const drawY = (token.bbox.y + token.bbox.height * 0.52) * scale;
+    const drawY = resolveTokenBaselineY(token) * scale;
     ctx.fillText(newText, drawX, drawY);
   }
 

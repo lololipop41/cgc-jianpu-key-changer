@@ -71,6 +71,8 @@ export async function extractPdfPageTokens(
       confidence: 1,
       fontBold,
       fontFamily: style?.fontFamily || undefined,
+      fontSize: fontHeight,
+      baselineY,
     });
   }
 
