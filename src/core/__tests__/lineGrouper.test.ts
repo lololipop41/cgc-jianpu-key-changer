@@ -203,4 +203,41 @@ describe('lineGrouper span merging & filtering', () => {
     const tokens = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.3 });
     expect(tokens.map((t) => t.text)).toEqual(['A/C#', 'A/C#', 'D/F#']);
   });
+
+  it('extracts （F调） when chi_sim emits duplicate brackets and overlapping word bboxes (《〈F调))', () => {
+    const spans: RawSpan[] = [
+      {
+        text: '《〈F',
+        bbox: { x: 1066, y: 59, width: 166, height: 68 },
+        confidence: 0.96,
+        symbols: [
+          { text: '《', bbox: { x: 1066, y: 59, width: 11, height: 68 } },
+          { text: '〈', bbox: { x: 1066, y: 59, width: 23, height: 63 } },
+          { text: 'F', bbox: { x: 1097, y: 59, width: 135, height: 68 } },
+        ],
+      },
+      { text: '调', bbox: { x: 1151, y: 53, width: 51, height: 100 }, confidence: 0.98 },
+      { text: ')', bbox: { x: 1201, y: 53, width: 32, height: 100 }, confidence: 0.97 },
+    ];
+
+    const tokens = extractChineseKeyTokensFromSpans(spans, 0, 32);
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0].text).toBe('（F调）');
+    expect(tokens[0].kind).toBe('key');
+    expect(tokens[0].fontBold).toBe(true);
+    expect(tokens[0].bbox).toEqual({ x: 1066, y: 53, width: 167, height: 100 });
+
+    // Verify anchor clamping also trims inflated F x1 (1232 -> 1151)
+    const anchors = findChineseKeyAnchors(spans);
+    expect(anchors[0].keyBBox.x + anchors[0].keyBBox.width).toBe(1151);
+  });
+
+  it('repairs doubled sharp artifacts like A/CH# into A/C#', () => {
+    const spans: RawSpan[] = [
+      { text: 'A/CH#', bbox: { x: 100, y: 80, width: 65, height: 26 }, confidence: 0.7 },
+      { text: 'D/FH#', bbox: { x: 240, y: 80, width: 65, height: 26 }, confidence: 0.7 },
+    ];
+    const tokens = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.35 });
+    expect(tokens.map((t) => t.text)).toEqual(['A/C#', 'D/F#']);
+  });
 });

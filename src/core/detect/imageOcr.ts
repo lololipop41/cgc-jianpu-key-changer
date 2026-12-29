@@ -1,5 +1,5 @@
 import type { Worker } from 'tesseract.js';
-import { isChordSymbol, noteToPitchClass } from '../music';
+import { isChordSymbol, isKeyLabel, noteToPitchClass } from '../music';
 import {
   createTokenId,
   extractChineseKeyTokensFromSpans,
@@ -142,15 +142,15 @@ function cleanOcrWord(raw: string): string {
     .replace(/^1[—–-](?=[A-Ga-g])/, '1=')
     .replace(/^[|‖•·,.;:§%$~‘’“”"'*`©®¥&]+(?=[A-Ga-g16])/, '')
     .replace(/[|‖•·,.;:/]+$/, '')
-    // Common sans-serif OCR confusion: "#" misread as "H", "h", "4", "+", "¥", "*" etc.
-    .replace(/^([A-G](?:#|b)?\/[A-G])[Hh4+¥*†‡](?=$|[)\]])/, '$1#')
-    .replace(/^([A-G])H(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
+    // Common sans-serif OCR confusion: "#" misread as "H", "h", "4", "+", "¥", "*" or doubled "H#"
+    .replace(/^([A-G](?:#|b)?\/[A-G])(?:H#|#H|[Hh4+¥*†‡])(?=$|[)\]])/, '$1#')
+    .replace(/^([A-G])(?:H#|#H|H)(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
     // Missing slash on common sharp slash chords (e.g. PSM.AUTO / SINGLE_WORD reading "A/C#" as "ACH")
-    .replace(/^(A)(C)[Hh#]$/, '$1/$2#')
-    .replace(/^(D)(F)[Hh#]$/, '$1/$2#')
-    .replace(/^(E)(G)[Hh#]$/, '$1/$2#')
-    .replace(/^(B)(D)[Hh#]$/, '$1/$2#')
-    .replace(/^([CDFG])H$/, '$1#');
+    .replace(/^(A)(C)(?:H#|#H|[Hh#])$/, '$1/$2#')
+    .replace(/^(D)(F)(?:H#|#H|[Hh#])$/, '$1/$2#')
+    .replace(/^(E)(G)(?:H#|#H|[Hh#])$/, '$1/$2#')
+    .replace(/^(B)(D)(?:H#|#H|[Hh#])$/, '$1/$2#')
+    .replace(/^([CDFG])(?:H#|#H|H)$/, '$1#');
 }
 
 interface OcrSymbol {
@@ -245,17 +245,20 @@ function wordToCleanSpan(word: OcrWordLike, scale: number, yOffset = 0): RawSpan
   const trimmed = start > 0 || end < symbols.length;
   const bbox = trimmed ? unionSymbolBBox(kept, scale, yOffset) : fallbackBBox;
 
-  // Use symbol confidence when we trimmed ornament/Segno junk OR repaired an OCR
-  // misread (like "A/CH" -> "A/C#") where Tesseract's word score is crushed by the
-  // English dictionary penalty even though each character scored >90%.
+  // Tesseract's word-level LSTM score heavily penalizes non-English strings like "C", "Em",
+  // "A/C#", and "D/F#" even when every individual character scored 92-99% confidence.
+  // Use the average symbol confidence whenever the cleaned string is a valid chord/key or was repaired/trimmed.
   const symConfs = kept
     .map((s) => s.confidence)
     .filter((c): c is number => typeof c === 'number' && c >= 0);
-  const repaired = cleaned !== rawJoined;
-  const effectiveConf =
-    (trimmed || repaired) && symConfs.length > 0
+  const avgSymConf =
+    symConfs.length > 0
       ? Math.max(0, Math.min(1, symConfs.reduce((a, b) => a + b, 0) / symConfs.length / 100))
       : conf;
+  const repaired = cleaned !== rawJoined;
+  const looksMusical = isChordSymbol(cleaned) || isKeyLabel(cleaned);
+  const effectiveConf =
+    trimmed || repaired || looksMusical ? Math.max(conf, avgSymConf) : conf;
 
   return {
     text: cleaned,
@@ -274,7 +277,8 @@ function cropPaddedRegion(
   y0: number,
   x1: number,
   y1: number,
-  whiteMargin = 20
+  whiteMargin = 20,
+  upscale = 1
 ): HTMLCanvasElement {
   const sx0 = Math.max(0, Math.floor(x0));
   const sy0 = Math.max(0, Math.floor(y0));
@@ -282,15 +286,19 @@ function cropPaddedRegion(
   const sy1 = Math.min(source.height, Math.ceil(y1));
   const cw = Math.max(1, sx1 - sx0);
   const ch = Math.max(1, sy1 - sy0);
+  const dw = Math.max(1, Math.round(cw * upscale));
+  const dh = Math.max(1, Math.round(ch * upscale));
 
   const out = document.createElement('canvas');
-  out.width = cw + whiteMargin * 2;
-  out.height = ch + whiteMargin * 2;
+  out.width = dw + whiteMargin * 2;
+  out.height = dh + whiteMargin * 2;
   const ctx = out.getContext('2d');
   if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, out.width, out.height);
-    ctx.drawImage(source, sx0, sy0, cw, ch, whiteMargin, whiteMargin, cw, ch);
+    ctx.drawImage(source, sx0, sy0, cw, ch, whiteMargin, whiteMargin, dw, dh);
   }
   return out;
 }
@@ -558,13 +566,17 @@ export class TesseractOcrDetector implements PageDetector {
           if (mergedTokens.some((t) => boxesOverlap(t.bbox, blobBBox))) continue;
 
           const pad = Math.max(4, Math.round(band.avgH * 0.16));
+          // Upscaling smaller chord crops ~1.8x-2x lifts Tesseract's confidence sharply
+          // (e.g. A/C# goes from ~37% at 1x to ~90% at 2x).
+          const cropUpscale = band.avgH < 64 ? 2 : 1.25;
           const blobCanvas = cropPaddedRegion(
             prepCanvas,
             blob.x0 - pad,
             blob.y0 - pad,
             blob.x1 + pad,
             blob.y1 + pad,
-            24
+            24,
+            cropUpscale
           );
 
           const blobRes = await worker.recognize(blobCanvas, {}, { blocks: true });
@@ -669,6 +681,14 @@ export class TesseractOcrDetector implements PageDetector {
                   height: Math.max(1, (sym.bbox.y1 - sym.bbox.y0) / scale),
                 },
               }));
+              const symConfs = word.symbols
+                ?.map((sym) => sym.confidence)
+                .filter((c): c is number => typeof c === 'number' && c >= 0) ?? [];
+              const wordConf = Math.max(0, Math.min(1, (word.confidence ?? 0) / 100));
+              const avgSymConf =
+                symConfs.length > 0
+                  ? Math.max(0, Math.min(1, symConfs.reduce((a, b) => a + b, 0) / symConfs.length / 100))
+                  : wordConf;
               chiSpans.push({
                 text: raw,
                 bbox: {
@@ -677,7 +697,7 @@ export class TesseractOcrDetector implements PageDetector {
                   width: Math.max(1, (word.bbox.x1 - word.bbox.x0) / scale),
                   height: Math.max(1, (word.bbox.y1 - word.bbox.y0) / scale),
                 },
-                confidence: Math.max(0, Math.min(1, (word.confidence ?? 0) / 100)),
+                confidence: Math.max(wordConf, avgSymConf),
                 symbols,
               });
             }
@@ -734,11 +754,29 @@ export class TesseractOcrDetector implements PageDetector {
             user_defined_dpi: '300',
           });
 
-          const keyRes = await engWorker.recognize(keyCanvas);
+          const keyRes = await engWorker.recognize(keyCanvas, {}, { blocks: true });
           const keyText = (keyRes.data.text ?? '').replace(/[^A-Ga-g#b♯♭]/g, '').trim();
-          const keyConf = Math.max(0, Math.min(1, (keyRes.data.confidence ?? 0) / 100));
+          const keySymConfs =
+            keyRes.data.blocks?.flatMap((b) =>
+              b.paragraphs.flatMap((p) =>
+                p.lines.flatMap((l) =>
+                  l.words.flatMap(
+                    (w) =>
+                      w.symbols
+                        ?.map((s) => s.confidence)
+                        .filter((c): c is number => typeof c === 'number' && c >= 0) ?? []
+                  )
+                )
+              )
+            ) ?? [];
+          const keyWordConf = Math.max(0, Math.min(1, (keyRes.data.confidence ?? 0) / 100));
+          const keySymConf =
+            keySymConfs.length > 0
+              ? Math.max(0, Math.min(1, keySymConfs.reduce((a, b) => a + b, 0) / keySymConfs.length / 100))
+              : keyWordConf;
+          const keyConf = Math.max(keyWordConf, keySymConf);
 
-          if (keyText && noteToPitchClass(keyText) !== null && keyConf >= Math.min(0.4, minConfidence)) {
+          if (keyText && noteToPitchClass(keyText) !== null && keyConf >= Math.min(0.35, minConfidence)) {
             const normalizedKey = keyText[0].toUpperCase() + keyText.slice(1);
             const body =
               anchor.position === 'prefix'

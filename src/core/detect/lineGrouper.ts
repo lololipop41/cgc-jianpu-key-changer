@@ -311,7 +311,27 @@ function normalizeFullWidthLettersForRegex(text: string): string {
 }
 
 const CHINESE_KEY_SUBSTRING_REGEX =
-  /(?:[（(\[【]\s*[b#]?[A-Ga-g][b#]?\s*(?:m|min|major|minor)?\s*(?:原調|原调|調|调)\s*[）)\]】]|[（(\[【]\s*(?:原調|原调|調|调)\s*[:=：＝]?\s*[b#]?[A-Ga-g][b#]?\s*[）)\]】]|(?<![A-Za-z])[b#]?[A-Ga-g][b#]?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|原調|原调|調|调)|(?:原調|原调|調|调)\s*[:=：＝]?\s*[b#]?[A-Ga-g][b#]?(?![A-Za-z]))/gi;
+  /(?:[（(\[【《〈「『<]+\s*[b#]?[A-Ga-g][b#]?\s*(?:m|min|major|minor)?\s*(?:原調|原调|調|调)\s*[）)\]】》〉」』>]+|[（(\[【《〈「『<]+\s*(?:原調|原调|調|调)\s*[:=：＝]?\s*[b#]?[A-Ga-g][b#]?\s*[）)\]】》〉」』>]+|(?<![A-Za-z])[b#]?[A-Ga-g][b#]?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|原調|原调|調|调)|(?:原調|原调|調|调)\s*[:=：＝]?\s*[b#]?[A-Ga-g][b#]?(?![A-Za-z]))/gi;
+
+function normalizeChineseKeyMatch(raw: string): string {
+  // Collapse OCR duplicate/misread Chinese brackets like "《〈F调)" -> "（F调）"
+  const trimmed = raw.trim();
+  const bracketedSuffix =
+    /^[（(\[【《〈「『<]+\s*([A-Ga-g][#b♯♭]?(?:m|min|major|minor)?\s*(?:原調|原调|調|调))\s*[）)\]】》〉」』>]+$/.exec(
+      trimmed
+    );
+  if (bracketedSuffix) {
+    return `（${bracketedSuffix[1].trim()}）`;
+  }
+  const bracketedPrefix =
+    /^[（(\[【《〈「『<]+\s*((?:原調|原调|調|调)\s*[:=：＝]?\s*[A-Ga-g][#b♯♭]?)\s*[）)\]】》〉」』>]+$/.exec(
+      trimmed
+    );
+  if (bracketedPrefix) {
+    return `（${bracketedPrefix[1].trim()}）`;
+  }
+  return trimmed;
+}
 
 function extractChineseKeyMatchesFromSpanSequence(
   spans: RawSpan[],
@@ -322,14 +342,16 @@ function extractChineseKeyMatchesFromSpanSequence(
 ): Token[] {
   if (spans.length === 0) return [];
 
-  // Split a line into contiguous chunks (allow generous gaps inside Chinese titles)
+  // Split a line into contiguous chunks.
+  // Note: chi_sim occasionally emits overlapping word bboxes (e.g. "《〈F" extending past "调"),
+  // so allow negative gaps rather than splitting a real title key label in half.
   const chunks: RawSpan[][] = [[spans[0]]];
   for (let i = 1; i < spans.length; i += 1) {
     const prev = spans[i - 1];
     const curr = spans[i];
     const gap = curr.bbox.x - (prev.bbox.x + prev.bbox.width);
     const avgH = (prev.bbox.height + curr.bbox.height) / 2;
-    if (gap > avgH * 2.2 || gap < -avgH * 0.8) {
+    if (gap > avgH * 2.2) {
       chunks.push([curr]);
     } else {
       chunks[chunks.length - 1].push(curr);
@@ -368,13 +390,7 @@ function extractChineseKeyMatchesFromSpanSequence(
       const slice = charEntries.slice(start, end);
       if (slice.length === 0) continue;
 
-      // Preserve original characters (including full-width brackets) and normalize mismatched parens
-      const matchedRaw = slice
-        .map((c) => c.ch)
-        .join('')
-        .replace(/^[(（]\s*([A-Ga-g][#b♯♭]?(?:m|min|major|minor)?\s*(?:原調|原调|調|调))\s*[)）]$/, '（$1）')
-        .trim();
-
+      const matchedRaw = normalizeChineseKeyMatch(slice.map((c) => c.ch).join(''));
       if (!isKeyLabel(matchedRaw)) continue;
 
       const avgConf = slice.reduce((sum, c) => sum + c.confidence, 0) / slice.length;
@@ -430,13 +446,15 @@ export function extractTokensFromSpans(
       if (!clean) continue;
 
       // Also repair merged OCR slash-chord misreads like ["A/C", "H"] -> "A/CH" -> "A/C#"
+      // and doubled sharp artifacts like "A/CH#" -> "A/C#"
       if (source === 'ocr') {
         clean = clean
-          .replace(/^([A-G](?:#|b)?\/[A-G])[Hh4+¥*†‡](?=$|[)\]])/, '$1#')
-          .replace(/^(A)(C)[Hh#]$/, '$1/$2#')
-          .replace(/^(D)(F)[Hh#]$/, '$1/$2#')
-          .replace(/^(E)(G)[Hh#]$/, '$1/$2#')
-          .replace(/^(B)(D)[Hh#]$/, '$1/$2#');
+          .replace(/^([A-G](?:#|b)?\/[A-G])(?:H#|#H|[Hh4+¥*†‡])(?=$|[)\]])/, '$1#')
+          .replace(/^([A-G])(?:H#|#H|H)(?=(?:m|maj|min|dim|aug|sus|add|[0-9]|\/))/, '$1#')
+          .replace(/^(A)(C)(?:H#|#H|[Hh#])$/, '$1/$2#')
+          .replace(/^(D)(F)(?:H#|#H|[Hh#])$/, '$1/$2#')
+          .replace(/^(E)(G)(?:H#|#H|[Hh#])$/, '$1/$2#')
+          .replace(/^(B)(D)(?:H#|#H|[Hh#])$/, '$1/$2#');
       }
 
       if (isKeyLabel(clean)) {
@@ -621,9 +639,18 @@ export function findChineseKeyAnchors(spans: RawSpan[]): ChineseKeyAnchor[] {
               ? charEntries[kStart - 1].bbox.x + charEntries[kStart - 1].bbox.width
               : 0;
 
+          const rawKeyBBox = mergeBBoxes(keySlice.map((c) => c.bbox));
+          const clampedRight = Math.min(rawKeyBBox.x + rawKeyBBox.width, anchorLeft);
+          const keyBBox: BBox = {
+            x: rawKeyBBox.x,
+            y: rawKeyBBox.y,
+            width: Math.max(1, clampedRight - rawKeyBBox.x),
+            height: rawKeyBBox.height,
+          };
+
           anchors.push({
             fullBBox: mergeBBoxes(charEntries.slice(fullStart, fullEnd).map((c) => c.bbox)),
-            keyBBox: mergeBBoxes(keySlice.map((c) => c.bbox)),
+            keyBBox,
             leftLimitX,
             rightLimitX: anchorLeft,
             bracketed: openIdx !== null || closeIdx !== null,
