@@ -85,4 +85,21 @@ describe('uniform chord font metrics', () => {
     expect(resolveTokenBaselineY(capOnly)).toBeCloseTo(121.1, 0);
     expect(resolveTokenBaselineY(withDesc)).toBeCloseTo(121.1, 0);
   });
+
+  it('snaps manual chord boxes to auto-detected uniform chord size while keeping large manual title keys', () => {
+    const tokens: Token[] = [
+      makeToken({ id: 'a1', text: 'C/E', kind: 'chord', source: 'ocr', bbox: { x: 100, y: 120, width: 40, height: 27.6 } }),
+      makeToken({ id: 'a2', text: 'Bb/D', kind: 'chord', source: 'ocr', bbox: { x: 180, y: 120, width: 48, height: 27.6 } }),
+      makeToken({ id: 'k1', text: '1=F', kind: 'key', source: 'ocr', bbox: { x: 40, y: 80, width: 42, height: 26 } }),
+      // Hand-drawn chord box with slightly taller box should still snap to 30px uniform chord size
+      makeToken({ id: 'm1', text: 'F', kind: 'chord', source: 'manual', bbox: { x: 40, y: 120, width: 22, height: 34 } }),
+      // Hand-drawn title "（F调）" box is much larger than "1=F", so it keeps its drawn size
+      makeToken({ id: 'm2', text: '（F调）', kind: 'key', source: 'manual', bbox: { x: 520, y: 20, width: 120, height: 52 } }),
+    ];
+
+    const metrics = computeUniformFontMetrics(tokens);
+    expect(metrics.chordFontSize).toBeCloseTo(30, 0);
+    expect(resolveTokenFontSize(tokens[3], metrics)).toBeCloseTo(30, 0);
+    expect(resolveTokenFontSize(tokens[4], metrics)).toBeGreaterThan(50);
+  });
 });

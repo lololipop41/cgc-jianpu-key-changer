@@ -54,4 +54,12 @@ describe('lineGrouper span merging & filtering', () => {
       'G',
     ]);
   });
+
+  it('drops low-confidence single-letter OCR false positives like Chinese "医" misread as "E"', () => {
+    const spans: RawSpan[] = [
+      { text: 'F', bbox: { x: 40, y: 100, width: 16, height: 22 }, confidence: 0.96 },
+      { text: 'E', bbox: { x: 300, y: 240, width: 22, height: 24 }, confidence: 0.52 },
+    ];
+    expect(extractTokensFromSpans(spans, 0, 'ocr').map((t) => t.text)).toEqual(['F']);
+  });
 });

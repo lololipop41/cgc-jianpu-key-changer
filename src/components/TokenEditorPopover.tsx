@@ -1,6 +1,6 @@
 import { Check, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { isKeyLabel, transposeToken } from '../core/music';
+import { isChordSymbol, isKeyLabel, transposeToken } from '../core/music';
 import type { Token, TokenKind, TranspositionOptions } from '../core/types';
 
 interface TokenEditorPopoverProps {
@@ -21,11 +21,13 @@ export function TokenEditorPopover({
   const [text, setText] = useState(token.text);
   const [kind, setKind] = useState<TokenKind>(token.kind);
   const [enabled, setEnabled] = useState(token.enabled);
+  const [fontBold, setFontBold] = useState(Boolean(token.fontBold));
 
   useEffect(() => {
     setText(token.text);
     setKind(token.kind);
     setEnabled(token.enabled);
+    setFontBold(Boolean(token.fontBold));
   }, [token]);
 
   const preview = transposeToken({ text, kind }, transposition);
@@ -38,13 +40,17 @@ export function TokenEditorPopover({
       text: trimmed,
       kind: overrides?.kind ?? kind,
       enabled: overrides?.enabled ?? enabled,
+      fontBold: overrides?.fontBold ?? fontBold,
     });
   };
 
   const handleTextChange = (next: string) => {
     setText(next);
-    if (isKeyLabel(next.trim()) && kind !== 'key') {
-      setKind('key');
+    const trimmed = next.trim();
+    if (isKeyLabel(trimmed)) {
+      if (kind !== 'key') setKind('key');
+    } else if (isChordSymbol(trimmed)) {
+      if (kind !== 'chord') setKind('chord');
     }
   };
 
@@ -54,6 +60,7 @@ export function TokenEditorPopover({
       text: text.trim() || token.text,
       kind,
       enabled,
+      fontBold,
       bbox: {
         x: Math.max(0, token.bbox.x + dx),
         y: Math.max(0, token.bbox.y + dy),
@@ -96,12 +103,13 @@ export function TokenEditorPopover({
             type="text"
             value={text}
             onChange={(e) => handleTextChange(e.target.value)}
+            onBlur={() => commit()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 commit();
               }
             }}
-            placeholder="e.g. 1=C or Am7"
+            placeholder="e.g. F, C/E, 1=F, or F调"
             className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
           <div className="mt-1.5 flex items-center justify-between text-xs text-slate-500">
@@ -143,6 +151,23 @@ export function TokenEditorPopover({
               Chord
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !fontBold;
+              setFontBold(next);
+              commit({ fontBold: next });
+            }}
+            title="Toggle bold text for this item"
+            className={`rounded-lg border px-2.5 py-1.5 text-xs transition ${
+              fontBold
+                ? 'border-slate-800 bg-slate-800 font-bold text-white'
+                : 'border-slate-200 bg-white font-normal text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {fontBold ? 'Bold' : 'Regular'}
+          </button>
 
           <button
             type="button"

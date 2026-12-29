@@ -54,15 +54,20 @@ export function computeUniformFontMetrics(tokens: Token[]): UniformFontMetrics {
   const computeForGroup = (group: Token[]): number | null => {
     if (group.length === 0) return null;
 
+    // Prefer auto-detected tokens over manual boxes so a hand-drawn box
+    // snaps to the exact same size as existing detected chords/keys.
+    const autoOnly = group.filter((t) => t.source !== 'manual');
+    const basis = autoOnly.length > 0 ? autoOnly : group;
+
     // Prefer exact PDF font sizes when present (most accurate match to original document)
-    const pdfSizes = group
+    const pdfSizes = basis
       .map((t) => t.fontSize)
       .filter((s): s is number => s !== undefined && s > 0);
     if (pdfSizes.length > 0) {
       return median(pdfSizes);
     }
 
-    const estimated = group.map(estimateEmSizeFromToken).filter((s) => s > 0);
+    const estimated = basis.map(estimateEmSizeFromToken).filter((s) => s > 0);
     return estimated.length > 0 ? median(estimated) : null;
   };
 
@@ -77,6 +82,8 @@ export function computeUniformFontMetrics(tokens: Token[]): UniformFontMetrics {
  * - Uses the page's uniform median size so all chords look identical in size.
  * - Preserves an individual token's own PDF font size only when it is intentionally
  *   much larger or smaller (e.g. a chord printed inside a title/footnote, >28% difference).
+ * - For manually drawn key labels (e.g. a large title "（F调）"), also preserve the
+ *   drawn height when it differs noticeably (>25%) from the small "1=F" key label.
  */
 export function resolveTokenFontSize(
   token: Token,
@@ -92,6 +99,14 @@ export function resolveTokenFontSize(
     const ratio = token.fontSize / uniform;
     if (ratio < 0.72 || ratio > 1.28) {
       return Math.max(8, token.fontSize);
+    }
+  }
+
+  // For manually drawn key labels (like title "（F调）"), honor drawn size if much larger/smaller
+  if (token.source === 'manual' && token.kind === 'key') {
+    const ratio = own / uniform;
+    if (ratio < 0.75 || ratio > 1.25) {
+      return Math.max(8, own);
     }
   }
 

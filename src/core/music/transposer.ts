@@ -142,20 +142,46 @@ export interface ParsedKeyLabel {
   unicodeGlyphs: boolean;
 }
 
-const KEY_PATTERN =
+const PREFIX_KEY_PATTERN =
   /^(?<prefix>(?:[16]\s*=\s*|key\s*[:=]\s*|(?:原調|原调|調|调)\s*[:=]?\s*))(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:\s*(?:major|minor|maj|min|m))?)$/i;
 
 /**
+ * Matches Chinese suffix key labels such as:
+ *   "F调", "F調", "Bb调", "E♭调", "(F调)", "（F调）", "[G调]", "【Bb调】", "G(原调)"
+ */
+const SUFFIX_KEY_PATTERN =
+  /^(?<leading>[(\[【（]?)(?<note>(?:[b#][A-Ga-g]|[A-Ga-g][b#]?))(?<suffix>(?:m|min|major|minor)?\s*(?:\((?:原調|原调)\)|（(?:原調|原调)）|(?:調|调)))(?<trailing>[)\]】）]?)$/i;
+
+/**
  * Parse a Jianpu key signature label such as:
- *   "1=C", "1 = E♭", "1=bE", "1=#F", "6=A", "Key: Bb", "Key=F#"
+ *   "1=C", "1 = E♭", "1=bE", "1=#F", "6=A", "Key: Bb", "Key=F#", "F调", "（F调）"
  */
 export function parseKeyLabel(raw: string): ParsedKeyLabel | null {
   const unicodeGlyphs = usesUnicodeAccidentals(raw);
-  const normalized = normalizeMusicalText(raw);
-  const match = KEY_PATTERN.exec(normalized);
-  if (!match || !match.groups) return null;
+  const trimmed = raw.trim();
+  const normalized = normalizeMusicalText(trimmed);
 
-  const { prefix, note: rawNote, suffix } = match.groups;
+  let prefix = '';
+  let rawNote = '';
+  let suffix = '';
+
+  const prefixMatch = PREFIX_KEY_PATTERN.exec(normalized);
+  if (prefixMatch?.groups) {
+    prefix = prefixMatch.groups.prefix;
+    rawNote = prefixMatch.groups.note;
+    suffix = prefixMatch.groups.suffix;
+  } else {
+    // Run suffix pattern on trimmed text to preserve full-width brackets like （ ） and 【 】
+    const suffixSource = trimmed
+      .replace(/♯/g, '#')
+      .replace(/♭/g, 'b')
+      .replace(/♮/g, '');
+    const suffixMatch = SUFFIX_KEY_PATTERN.exec(suffixSource);
+    if (!suffixMatch?.groups) return null;
+    prefix = suffixMatch.groups.leading;
+    rawNote = suffixMatch.groups.note;
+    suffix = `${suffixMatch.groups.suffix}${suffixMatch.groups.trailing}`;
+  }
 
   let note: string;
   let accidentalBeforeLetter = false;

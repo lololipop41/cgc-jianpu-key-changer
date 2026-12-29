@@ -214,16 +214,18 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const handleAddTokenAtBBox = (bbox: BBox) => {
     if (!activePage) return;
     const id = createTokenId('man');
+    // Default manual boxes to regular-weight chord so they match auto-detected
+    // chords (typing "1=F" or "F调" in the editor switches kind to "key" automatically).
     const newToken: Token = {
       id,
       pageIndex: activePage.index,
-      text: `1=${effectiveSourceKey}`,
-      kind: 'key',
+      text: effectiveSourceKey,
+      kind: 'chord',
       bbox,
       confidence: 1,
       source: 'manual',
       enabled: true,
-      fontBold: true,
+      fontBold: false,
     };
     setPages((prev) =>
       prev.map((page) =>

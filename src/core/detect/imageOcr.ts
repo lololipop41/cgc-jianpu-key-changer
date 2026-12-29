@@ -26,6 +26,7 @@ async function getOcrWorker(
       await worker.setParameters({
         tessedit_pageseg_mode: PSM.SPARSE_TEXT,
         preserve_interword_spaces: '1',
+        user_defined_dpi: '300',
       });
 
       return worker;
@@ -96,11 +97,10 @@ function preprocessCanvasForOcr(source: HTMLCanvasElement): {
   const range = Math.max(40, maxLum - minLum);
   for (let i = 0; i < d.length; i += 4) {
     const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-    // Stretch contrast gently and push very bright paper toward clean white
+    // Gentle grayscale stretch preserves anti-aliased strokes on thin letters like "F"
     let v = ((lum - minLum) / range) * 255;
-    if (v > 215) v = 255;
-    else if (v < 45) v = 0;
-    else v = Math.max(0, Math.min(255, (v - 128) * 1.25 + 128));
+    if (v > 235) v = 255;
+    else v = Math.max(0, Math.min(255, v));
     d[i] = v;
     d[i + 1] = v;
     d[i + 2] = v;
@@ -113,13 +113,15 @@ function preprocessCanvasForOcr(source: HTMLCanvasElement): {
 
 /**
  * Normalize common OCR confusions inside likely key labels or chords before grouping
- * (e.g. "l=C" or "|=C" -> "1=C", "1—C" -> "1=C").
+ * (e.g. "l=C" or "|=C" -> "1=C", "1—C" -> "1=C", stray barlines/dots like "|F" -> "F").
  */
 function cleanOcrWord(raw: string): string {
   return raw
     .trim()
     .replace(/^[lI|](?==[A-Ga-g])/, '1')
-    .replace(/^1[—–-](?=[A-Ga-g])/, '1=');
+    .replace(/^1[—–-](?=[A-Ga-g])/, '1=')
+    .replace(/^[|‖•·,.;:]+(?=[A-Ga-g16])/, '')
+    .replace(/[|‖•·,.;:]+$/, '');
 }
 
 export class TesseractOcrDetector implements PageDetector {

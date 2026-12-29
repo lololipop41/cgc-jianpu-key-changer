@@ -283,8 +283,8 @@ export function extractTokensFromSpans(
         if (lyricLine && (norm === 'A' || norm === 'Am')) {
           continue;
         }
-        // Skip lone "A" with very low OCR confidence to reduce noise
-        if (source === 'ocr' && norm === 'A' && cluster.confidence < 0.55) {
+        // Skip low-confidence single-letter OCR hits (often Chinese glyphs like "医" misread as "E")
+        if (source === 'ocr' && /^[A-G]$/.test(norm) && cluster.confidence < 0.72) {
           continue;
         }
 

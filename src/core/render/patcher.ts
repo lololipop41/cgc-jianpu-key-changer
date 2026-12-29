@@ -99,9 +99,9 @@ export function renderPatchedPage(
     ctx.fillStyle = colors.background;
     ctx.fillRect(bx, by, bw, bh);
 
-    // 2. Keep uniform original font size; only shrink if it would actually collide
-    //    with the next token on the same horizontal line.
-    const fontWeight = token.fontBold || token.kind === 'key' ? '700' : '600';
+    // 2. Keep uniform original font size and regular weight by default (matches typical
+    //    Jianpu sheets); only render bold when explicitly detected or toggled on.
+    const fontWeight = token.fontBold ? '700' : '400';
     const family = options.fontFamily || DEFAULT_FONT;
     let fontSize = resolveTokenFontSize(token, fontMetrics) * scale;
 

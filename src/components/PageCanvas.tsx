@@ -105,12 +105,14 @@ export function PageCanvas({
     setDragRect(null);
 
     if (!rect || (rect.width < 10 && rect.height < 10)) {
-      // Single click: drop a sensible default-sized box centered on the click
+      // Single click: drop a default-sized box matching existing chords on the page
+      const chordTokens = page.tokens.filter((t) => t.enabled && t.kind === 'chord' && t.source !== 'manual');
+      const basis = chordTokens.length > 0 ? chordTokens : page.tokens;
       const avgH =
-        page.tokens.length > 0
-          ? page.tokens.reduce((sum, t) => sum + t.bbox.height, 0) / page.tokens.length
+        basis.length > 0
+          ? basis.reduce((sum, t) => sum + t.bbox.height, 0) / basis.length
           : Math.max(24, page.height * 0.025);
-      const w = avgH * 2.2;
+      const w = avgH * 1.6;
       onAddTokenAtBBox({
         x: Math.max(0, dragStart.x - w / 2),
         y: Math.max(0, dragStart.y - avgH / 2),
