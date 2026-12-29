@@ -123,6 +123,12 @@ describe('chord symbol recognition & transposition', () => {
     const toG = { semitones: -4, targetKey: 'G', accidentalStyle: 'auto' as const };
     expect(transposeChordSymbol('Bm/D', toG)).toBe('Gm/Bb');
 
+    // Diminished / flat 5th & augmented / sharp 5th slash bass notes
+    const fToG = { semitones: 2, targetKey: 'G', accidentalStyle: 'auto' as const };
+    expect(transposeChordSymbol('Gm7b5/Db', fToG)).toBe('Am7b5/Eb');
+    expect(transposeChordSymbol('Caug/G#', { semitones: 2, targetKey: 'D', accidentalStyle: 'auto' })).toBe('Daug/A#');
+    expect(transposeChordSymbol('Cm7b5/Gb', { semitones: 2, targetKey: 'G', accidentalStyle: 'auto' })).toBe('Dm7b5/Ab');
+
     // Explicit sharp/flat override still forces the user's chosen accidental
     expect(transposeChordSymbol('E/G#', { semitones: -2, targetKey: 'F', accidentalStyle: 'flat' })).toBe('D/Gb');
   });

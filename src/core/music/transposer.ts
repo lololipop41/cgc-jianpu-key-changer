@@ -39,9 +39,10 @@ const DIATONIC_PCS: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 
 
 /**
  * Spell a slash-chord bass note relative to the transposed root when it forms a
- * standard chord tone (major 3rd, minor 3rd, or perfect 5th).
- * Keeps e.g. `D/F#` instead of `D/Gb`, `A/C#` instead of `A/Db`, `E/G#` instead of `E/Ab`,
- * and `Gm/Bb` instead of `Gm/A#` even when the target key prefers the opposite accidental.
+ * standard chord tone (major/minor 3rd, perfect/diminished/augmented 5th).
+ * Keeps e.g. `D/F#` instead of `D/Gb`, `E/G#` instead of `E/Ab`,
+ * `Gm/Bb` instead of `Gm/A#`, and `Am7b5/Eb` instead of `Am7b5/D#`
+ * even when the target key prefers the opposite accidental.
  */
 function spellSlashBassNote(
   newRoot: string,
@@ -56,6 +57,8 @@ function spellSlashBassNote(
 
   if (rootLetterIdx !== -1) {
     const isMinorOrDim = /^(?:m(?!aj)|min|dim|ø|°)/i.test(quality);
+    const isDimOrFlat5 = /b5|dim|ø|°/i.test(quality);
+    const isAugOrSharp5 = /#5|aug|\+/i.test(quality);
     const isSus = /^sus/i.test(quality);
     let letterStep: number | null = null;
 
@@ -65,8 +68,14 @@ function spellSlashBassNote(
     } else if (interval === 3 && isMinorOrDim) {
       // Minor 3rd (e.g. Gm/Bb, Cm/Eb, Fm/Ab)
       letterStep = 2;
-    } else if (interval === 7 && !/dim|aug|b5|#5|\+/i.test(quality)) {
+    } else if (interval === 7 && !isDimOrFlat5 && !isAugOrSharp5) {
       // Perfect 5th (e.g. B/F#, Eb/Bb, Db/Ab)
+      letterStep = 4;
+    } else if (interval === 6 && isDimOrFlat5) {
+      // Diminished / flat 5th (e.g. Am7b5/Eb, Dm7b5/Ab, Bdim/F)
+      letterStep = 4;
+    } else if (interval === 8 && isAugOrSharp5) {
+      // Augmented / sharp 5th (e.g. Caug/G#, G+/D#)
       letterStep = 4;
     }
 
