@@ -153,7 +153,11 @@ function cleanOcrWord(raw: string): string {
     .replace(/^(D)(F)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
     .replace(/^(E)(G)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
     .replace(/^(B)(D)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
-    .replace(/^([CDFG])H$/, '$1#');
+    .replace(/^([CDFG])H$/, '$1#')
+    // Common Tesseract trailing/mid-word artifacts on sus4 & add2/add9 chords
+    // (e.g. "F#sus4d" -> "F#sus4", "B4dqd2" -> "Badd2")
+    .replace(/^([A-G](?:#|b)?(?:sus[24]))[dD](?=$|\/)/, '$1')
+    .replace(/^([A-G](?:#|b)?)[a4]d[dq]d([29])(?=$|\/)/, '$1add$2');
 }
 
 interface OcrSymbol {

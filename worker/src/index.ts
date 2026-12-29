@@ -388,7 +388,7 @@ export default {
             ? 'service-account'
             : 'none',
           hasGemini: Boolean(env.GEMINI_API_KEY),
-          model: env.GEMINI_MODEL || 'gemini-2.5-flash',
+          model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
         },
         { headers }
       );
@@ -433,7 +433,7 @@ export default {
             body.headerBase64,
             body.headerMimeType || 'image/jpeg',
             env.GEMINI_API_KEY,
-            env.GEMINI_MODEL || 'gemini-2.5-flash'
+            env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
           )
             .then((keys) => {
               geminiKeys = keys;

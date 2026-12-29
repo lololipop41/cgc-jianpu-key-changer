@@ -217,6 +217,10 @@ export class HybridOcrDetector implements PageDetector {
     const hasVision = Array.isArray(visionSpans) && visionSpans.length > 0;
     const hasGemini = Array.isArray(geminiKeys) && geminiKeys.length > 0;
 
+    if (proxyRes.errors?.length) {
+      console.warn('[HybridOCR] Proxy errors:', proxyRes.errors);
+    }
+
     let baseTokens: Token[];
     let label: string;
 

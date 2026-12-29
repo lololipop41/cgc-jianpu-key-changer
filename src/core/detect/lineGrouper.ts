@@ -456,7 +456,9 @@ export function extractTokensFromSpans(
           .replace(/^(A)(C)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
           .replace(/^(D)(F)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
           .replace(/^(E)(G)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
-          .replace(/^(B)(D)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#');
+          .replace(/^(B)(D)(?:[H#]*#[H#]*|[Hh])$/, '$1/$2#')
+          .replace(/^([A-G](?:#|b)?(?:sus[24]))[dD](?=$|\/)/, '$1')
+          .replace(/^([A-G](?:#|b)?)[a4]d[dq]d([29])(?=$|\/)/, '$1add$2');
       }
 
       if (isKeyLabel(clean)) {

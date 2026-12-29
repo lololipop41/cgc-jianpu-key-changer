@@ -242,4 +242,13 @@ describe('lineGrouper span merging & filtering', () => {
     const tokens = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.35 });
     expect(tokens.map((t) => t.text)).toEqual(['C#m7', 'A/C#', 'D/F#', 'A/C#']);
   });
+
+  it('repairs Tesseract sus4d and add2 OCR artifacts like F#sus4d and B4dqd2', () => {
+    const spans: RawSpan[] = [
+      { text: 'F#sus4d', bbox: { x: 40, y: 60, width: 100, height: 26 }, confidence: 0.96 },
+      { text: 'B4dqd2', bbox: { x: 220, y: 60, width: 95, height: 26 }, confidence: 0.91 },
+    ];
+    const tokens = extractTokensFromSpans(spans, 0, 'ocr', { minConfidence: 0.1 });
+    expect(tokens.map((t) => t.text)).toEqual(['F#sus4', 'Badd2']);
+  });
 });

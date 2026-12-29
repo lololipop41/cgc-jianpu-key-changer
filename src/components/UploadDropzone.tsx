@@ -1,4 +1,4 @@
-import { ChevronDown, Cloud, FileMusic, FileText, Image as ImageIcon, SlidersHorizontal, Sparkles, Upload } from 'lucide-react';
+import { ChevronDown, Cloud, FileMusic, FileText, Image as ImageIcon, Sparkles, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 interface UploadDropzoneProps {
@@ -6,8 +6,6 @@ interface UploadDropzoneProps {
   onLoadSample: () => void;
   includeChineseKeys: boolean;
   onToggleChineseKeys: (next: boolean) => void;
-  confidence: number;
-  onChangeConfidence: (next: number) => void;
   proxyUrl: string;
   onChangeProxyUrl: (next: string) => void;
   disabled?: boolean;
@@ -19,8 +17,6 @@ export function UploadDropzone({
   onLoadSample,
   includeChineseKeys,
   onToggleChineseKeys,
-  confidence,
-  onChangeConfidence,
   proxyUrl,
   onChangeProxyUrl,
   disabled,
@@ -109,33 +105,7 @@ export function UploadDropzone({
         )}
       </div>
 
-      <div className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-blue-600" />
-            <span>Detection confidence</span>
-          </div>
-          <span className="rounded-md bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700">
-            {confidence}%
-          </span>
-        </div>
-        <input
-          type="range"
-          min={10}
-          max={95}
-          step={5}
-          value={confidence}
-          onChange={(e) => onChangeConfidence(Number(e.target.value))}
-          disabled={disabled}
-          aria-label="OCR detection confidence threshold"
-          className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-blue-600 disabled:opacity-50"
-        />
-        <p className="mt-1 text-[11px] text-slate-500">
-          Lower catches tricky/symbol-adjacent chords (like <span className="font-mono">G</span> next to <span className="font-mono">𝄋</span> or <span className="font-mono">A/C#</span>); higher reduces false positives. Saved automatically.
-        </p>
-      </div>
-
-      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-slate-300">
+      <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-slate-300">
         <input
           type="checkbox"
           checked={includeChineseKeys}

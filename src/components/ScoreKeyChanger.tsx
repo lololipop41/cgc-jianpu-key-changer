@@ -43,35 +43,11 @@ import { PageCanvas } from './PageCanvas';
 import { TokenListPanel } from './TokenListPanel';
 import { UploadDropzone } from './UploadDropzone';
 
-const CONFIDENCE_STORAGE_KEY = 'jianpu-ocr-confidence';
 const PROXY_URL_STORAGE_KEY = 'jianpu-ocr-proxy-url';
-const DEFAULT_CONFIDENCE = 35;
+const FIXED_CONFIDENCE = 0.1;
 const DEFAULT_PROXY_URL = 'https://jianpu-ocr-proxy.jianpuocr.workers.dev';
 const ENV_PROXY_URL =
   (import.meta.env.VITE_OCR_PROXY_URL as string | undefined)?.trim() || DEFAULT_PROXY_URL;
-
-function clampConfidence(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_CONFIDENCE;
-  return Math.max(10, Math.min(95, Math.round(value)));
-}
-
-function loadCachedConfidence(): number {
-  try {
-    const raw = window.localStorage.getItem(CONFIDENCE_STORAGE_KEY);
-    if (raw === null) return DEFAULT_CONFIDENCE;
-    return clampConfidence(Number(raw));
-  } catch {
-    return DEFAULT_CONFIDENCE;
-  }
-}
-
-function saveCachedConfidence(value: number): void {
-  try {
-    window.localStorage.setItem(CONFIDENCE_STORAGE_KEY, String(clampConfidence(value)));
-  } catch {
-    // Ignore storage quota or privacy-mode errors
-  }
-}
 
 function loadCachedProxyUrl(): string {
   try {
@@ -115,16 +91,9 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const [showOriginal, setShowOriginal] = useState(false);
   const [showHighlights, setShowHighlights] = useState(true);
   const [includeChineseKeys, setIncludeChineseKeys] = useState(true);
-  const [ocrConfidence, setOcrConfidence] = useState<number>(() => loadCachedConfidence());
   const [proxyUrl, setProxyUrl] = useState<string>(() => loadCachedProxyUrl());
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [autoFocusTokenId, setAutoFocusTokenId] = useState<string | null>(null);
-
-  const handleChangeConfidence = useCallback((next: number) => {
-    const clamped = clampConfidence(next);
-    setOcrConfidence(clamped);
-    saveCachedConfidence(clamped);
-  }, []);
 
   const handleChangeProxyUrl = useCallback((next: string) => {
     setProxyUrl(next);
@@ -158,12 +127,11 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const activePage = pages[activePageIndex] ?? null;
 
   const handleLoadFile = useCallback(
-    async (file: File, forceOcr = false, confidenceOverride?: number) => {
+    async (file: File, forceOcr = false) => {
       setError(null);
       setBusy(true);
       setSelectedTokenId(null);
       setShowOriginal(false);
-      const effectiveConfidence = clampConfidence(confidenceOverride ?? ocrConfidence);
       setProgress({
         stage: 'loading',
         pageIndex: 0,
@@ -176,7 +144,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
         const loaded = await loadScoreFile(file, {
           forceOcr,
           includeChineseKeys,
-          minConfidence: effectiveConfidence / 100,
+          minConfidence: FIXED_CONFIDENCE,
           proxyUrl: proxyUrl.trim() || undefined,
           onProgress: (p) => setProgress(p),
         });
@@ -201,7 +169,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
         setProgress(null);
       }
     },
-    [onScoreLoaded, includeChineseKeys, ocrConfidence, proxyUrl]
+    [onScoreLoaded, includeChineseKeys, proxyUrl]
   );
 
   const handleLoadSample = useCallback(async () => {
@@ -359,8 +327,6 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
             onLoadSample={() => void handleLoadSample()}
             includeChineseKeys={includeChineseKeys}
             onToggleChineseKeys={setIncludeChineseKeys}
-            confidence={ocrConfidence}
-            onChangeConfidence={handleChangeConfidence}
             proxyUrl={proxyUrl}
             onChangeProxyUrl={handleChangeProxyUrl}
             disabled={busy}
@@ -533,31 +499,15 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
                 </button>
 
                 {lastFile && (
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5">
-                    <span className="text-[11px] font-medium text-slate-500">Conf.</span>
-                    <input
-                      type="range"
-                      min={10}
-                      max={95}
-                      step={5}
-                      value={ocrConfidence}
-                      onChange={(e) => handleChangeConfidence(Number(e.target.value))}
-                      aria-label="OCR confidence threshold"
-                      className="h-1.5 w-20 cursor-pointer appearance-none rounded-lg bg-slate-200 accent-blue-600"
-                    />
-                    <span className="w-8 text-right font-mono text-[11px] font-semibold text-slate-700">
-                      {ocrConfidence}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleLoadFile(lastFile, true, ocrConfidence)}
-                      title="Re-scan using the new confidence level (saved in browser)"
-                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-medium text-blue-700 hover:bg-blue-100"
-                    >
-                      <ScanSearch className="h-3.5 w-3.5" />
-                      Rescan
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadFile(lastFile, true)}
+                    title="Re-scan this sheet"
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-100"
+                  >
+                    <ScanSearch className="h-3.5 w-3.5" />
+                    Rescan
+                  </button>
                 )}
 
                 <button
