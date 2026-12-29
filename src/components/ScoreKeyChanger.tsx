@@ -622,7 +622,7 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
               )}
 
               <p className="text-center text-xs text-slate-500">
-                <strong>Double-click</strong> anywhere on the sheet to add a box. Click any box to edit free text, change font size, toggle <strong>B</strong> (bold), drag to move, drag handles to resize, or press <strong>Delete</strong>.
+                <strong>Double-click &amp; drag</strong> anywhere on the sheet to draw a box (or just double-click to auto-size). Click any box to edit free text, change font size, toggle <strong>B</strong> (bold), drag to move, drag handles to resize, or press <strong>Delete</strong>.
               </p>
             </div>
 

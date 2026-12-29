@@ -11,6 +11,7 @@ import type { BBox, NormalizedPage, Token, TokenKind, TranspositionOptions } fro
 type ResizeHandle = 'nw' | 'ne' | 'sw' | 'se' | 'e' | 's';
 
 type InteractionState =
+  | { mode: 'draw'; startX: number; startY: number }
   | { mode: 'move'; tokenId: string; startX: number; startY: number; origBBox: BBox }
   | {
       mode: 'resize';
@@ -53,6 +54,9 @@ export function PageCanvas({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
+  const [dragRect, setDragRect] = useState<BBox | null>(null);
+  const lastEmptyTapRef = useRef<{ time: number; clientX: number; clientY: number } | null>(null);
+  const handledDoublePointerRef = useRef(false);
 
   const selectedToken = page.tokens.find((t) => t.id === selectedTokenId) ?? null;
   const [inlineText, setInlineText] = useState('');
@@ -217,10 +221,41 @@ export function PageCanvas({
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = toPageCoords(e.clientX, e.clientY);
     const hit = hitTestToken(pt);
-    onSelectToken(hit?.id ?? null);
+
+    if (hit) {
+      lastEmptyTapRef.current = null;
+      handledDoublePointerRef.current = false;
+      onSelectToken(hit.id);
+      return;
+    }
+
+    const now = Date.now();
+    const prev = lastEmptyTapRef.current;
+    const isDoubleTap =
+      prev !== null &&
+      now - prev.time < 380 &&
+      Math.hypot(e.clientX - prev.clientX, e.clientY - prev.clientY) < 16;
+
+    if (isDoubleTap && !showOriginal) {
+      lastEmptyTapRef.current = null;
+      handledDoublePointerRef.current = true;
+      e.preventDefault();
+      containerRef.current?.setPointerCapture(e.pointerId);
+      setInteraction({ mode: 'draw', startX: pt.x, startY: pt.y });
+      setDragRect({ x: pt.x, y: pt.y, width: 1, height: 1 });
+      return;
+    }
+
+    lastEmptyTapRef.current = { time: now, clientX: e.clientX, clientY: e.clientY };
+    handledDoublePointerRef.current = false;
+    onSelectToken(null);
   };
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (handledDoublePointerRef.current) {
+      handledDoublePointerRef.current = false;
+      return;
+    }
     const pt = toPageCoords(e.clientX, e.clientY);
     const hit = hitTestToken(pt);
     if (hit) {
@@ -231,7 +266,7 @@ export function PageCanvas({
       });
       return;
     }
-    // Double-click anywhere empty on the sheet to immediately drop a new chord box
+    // Fallback if browser fired dblclick without matching pointerdown timing
     onAddTokenAtBBox(getDefaultChordBox(pt.x, pt.y));
   };
 
@@ -265,6 +300,16 @@ export function PageCanvas({
   const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!interaction) return;
     const pt = toPageCoords(e.clientX, e.clientY);
+
+    if (interaction.mode === 'draw') {
+      setDragRect({
+        x: Math.min(interaction.startX, pt.x),
+        y: Math.min(interaction.startY, pt.y),
+        width: Math.abs(pt.x - interaction.startX),
+        height: Math.abs(pt.y - interaction.startY),
+      });
+      return;
+    }
 
     const token = page.tokens.find((t) => t.id === interaction.tokenId);
     if (!token) return;
@@ -316,6 +361,22 @@ export function PageCanvas({
 
   const handleContainerPointerUp = () => {
     if (!interaction) return;
+
+    if (interaction.mode === 'draw') {
+      const rect = dragRect;
+      setDragRect(null);
+      if (!rect || (rect.width < 12 && rect.height < 12)) {
+        onAddTokenAtBBox(getDefaultChordBox(interaction.startX, interaction.startY));
+      } else {
+        onAddTokenAtBBox({
+          x: rect.x,
+          y: rect.y,
+          width: Math.max(12, rect.width),
+          height: Math.max(12, rect.height),
+        });
+      }
+    }
+
     setInteraction(null);
   };
 
@@ -413,8 +474,23 @@ export function PageCanvas({
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
         onDoubleClick={handleCanvasDoubleClick}
-        className="block h-auto w-full cursor-default select-none rounded-xl"
+        className={`block h-auto w-full select-none rounded-xl ${
+          interaction?.mode === 'draw' ? 'cursor-crosshair' : 'cursor-default'
+        }`}
       />
+
+      {/* Double-click & drag new-box marquee */}
+      {dragRect && (
+        <div
+          style={{
+            left: `${(dragRect.x / page.width) * 100}%`,
+            top: `${(dragRect.y / page.height) * 100}%`,
+            width: `${(dragRect.width / page.width) * 100}%`,
+            height: `${(dragRect.height / page.height) * 100}%`,
+          }}
+          className="pointer-events-none absolute z-20 border-2 border-dashed border-blue-600 bg-blue-500/15"
+        />
+      )}
 
       {/* Direct on-canvas drag/resize overlay & floating mini-toolbar */}
       {selectedToken && selectedStyle && !showOriginal && (
