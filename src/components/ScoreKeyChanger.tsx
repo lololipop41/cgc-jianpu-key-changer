@@ -16,6 +16,7 @@ import {
   createSampleJianpuPdf,
   createTokenId,
   loadScoreFile,
+  recognizeRegionText,
 } from '../core/detect';
 import {
   MAJOR_KEY_OPTIONS,
@@ -245,12 +246,16 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
   const handleAddTokenAtBBox = (bbox: BBox) => {
     if (!activePage) return;
     const id = createTokenId('man');
-    // Default manual boxes to regular-weight chord so they match auto-detected
-    // chords (typing "1=F" or "F调" in the editor switches kind to "key" automatically).
+    const pageIndex = activePage.index;
+    const sourceCanvas = activePage.sourceCanvas;
+    const initialText = effectiveSourceKey;
+
+    // Drop the box immediately so the UI feels instant, then auto-fill whatever
+    // chord/key/text is actually under the clicked spot via quick region OCR.
     const newToken: Token = {
       id,
-      pageIndex: activePage.index,
-      text: effectiveSourceKey,
+      pageIndex,
+      text: initialText,
       kind: 'chord',
       bbox,
       confidence: 1,
@@ -260,13 +265,41 @@ export function ScoreKeyChanger({ onScoreLoaded, embedded = false }: ScoreKeyCha
     };
     setPages((prev) =>
       prev.map((page) =>
-        page.index === activePageIndex
+        page.index === pageIndex
           ? { ...page, tokens: [...page.tokens, newToken] }
           : page
       )
     );
     setSelectedTokenId(id);
     setAutoFocusTokenId(id);
+
+    void recognizeRegionText(sourceCanvas, bbox)
+      .then((detected) => {
+        if (!detected || !detected.text.trim()) return;
+        setPages((prev) =>
+          prev.map((page) => {
+            if (page.index !== pageIndex) return page;
+            return {
+              ...page,
+              tokens: page.tokens.map((t) => {
+                // Don't overwrite if the user already typed something else
+                if (t.id !== id || t.text !== initialText || t.overrideText !== undefined) {
+                  return t;
+                }
+                return {
+                  ...t,
+                  text: detected.text,
+                  kind: detected.kind,
+                  forcePatch: detected.kind === 'text' ? true : t.forcePatch,
+                };
+              }),
+            };
+          })
+        );
+      })
+      .catch(() => {
+        // Keep fallback initialText if region OCR fails
+      });
   };
 
   const handleExportJpg = async () => {

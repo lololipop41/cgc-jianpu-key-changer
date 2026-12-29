@@ -896,3 +896,65 @@ export class TesseractOcrDetector implements PageDetector {
 }
 
 export const defaultOcrDetector = new TesseractOcrDetector();
+
+/**
+ * Quickly OCR a small region around a user double-click so a newly added box
+ * automatically fills with whatever chord, key label, or text sits under the cursor.
+ */
+export async function recognizeRegionText(
+  sourceCanvas: HTMLCanvasElement,
+  bbox: BBox
+): Promise<{ text: string; kind: 'key' | 'chord' | 'text' } | null> {
+  const padX = Math.max(12, bbox.width * 0.45);
+  const padY = Math.max(8, bbox.height * 0.35);
+  const cropUpscale = bbox.height < 64 ? 2 : 1.25;
+
+  const regionCanvas = cropPaddedRegion(
+    sourceCanvas,
+    bbox.x - padX,
+    bbox.y - padY,
+    bbox.x + bbox.width + padX,
+    bbox.y + bbox.height + padY,
+    24,
+    cropUpscale
+  );
+
+  const { PSM } = await import('tesseract.js');
+  const worker = await getOcrWorker('eng');
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SINGLE_LINE,
+    tessedit_char_whitelist: '',
+    preserve_interword_spaces: '1',
+    user_defined_dpi: '300',
+  });
+
+  const res = await worker.recognize(regionCanvas, {}, { blocks: true });
+  const rawJoined = (res.data.text ?? '').replace(/\s+/g, ' ').trim();
+  if (!rawJoined) return null;
+
+  const compact = rawJoined.replace(/\s+/g, '');
+  const repaired = repairChordBandOcrText(compact);
+
+  if (isKeyLabel(rawJoined)) {
+    return { text: rawJoined, kind: 'key' };
+  }
+  if (isKeyLabel(repaired)) {
+    return { text: repaired, kind: 'key' };
+  }
+  if (isChordSymbol(repaired)) {
+    return { text: repaired, kind: 'chord' };
+  }
+
+  // Fallback to individual cleaned word if extra neighbor noise slipped in
+  const words =
+    res.data.blocks?.flatMap((b) =>
+      b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))
+    ) ?? [];
+  for (const w of words) {
+    const cleaned = repairChordBandOcrText(w.text);
+    if (isKeyLabel(cleaned)) return { text: cleaned, kind: 'key' };
+    if (isChordSymbol(cleaned)) return { text: cleaned, kind: 'chord' };
+  }
+
+  return { text: rawJoined, kind: 'text' };
+}

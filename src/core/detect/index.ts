@@ -7,7 +7,12 @@ export {
 } from './lineGrouper';
 export type { ChineseKeyAnchor, ExtractTokensOptions } from './lineGrouper';
 export { extractPdfPageTokens } from './pdfText';
-export { TesseractOcrDetector, defaultOcrDetector, terminateOcrWorker } from './imageOcr';
+export {
+  TesseractOcrDetector,
+  defaultOcrDetector,
+  recognizeRegionText,
+  terminateOcrWorker,
+} from './imageOcr';
 export {
   HybridOcrDetector,
   defaultHybridDetector,
